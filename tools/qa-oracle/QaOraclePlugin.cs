@@ -224,7 +224,7 @@ public class QaOraclePlugin : BasePlugin
                     t.RemoveWeapons();
                     t.GiveNamedItem("weapon_c4");
                     t.PlayerPawn.Value.Teleport(new Vector(cx, cy, cz), new QAngle(0, 0, 0), Vector.Zero);
-                    Server.ExecuteCommand("mp_give_player_c4 1; bot_knives_only 0; bot_dont_shoot 1; bot_defer_to_human_goals 0; bot_stop 0");
+                    Server.ExecuteCommand("mp_give_player_c4 1; bot_knives_only 0; bot_dont_shoot 0; bot_defer_to_human_goals 0; bot_stop 0");
 
                     return new { ok = true, error = (string?)null, x = cx, y = cy, z = cz, inBombZone = t.PlayerPawn.Value.InBombZone, hadC4 = hadC4 };
                 });
@@ -248,7 +248,7 @@ public class QaOraclePlugin : BasePlugin
                     Utilities.SetStateChanged(ct.PlayerPawn.Value, "CBaseEntity", "m_MoveType");
                     ct.GiveNamedItem("item_defuser");
                     ct.PlayerPawn.Value.Teleport(new Vector(c4Pos.X + 24f, c4Pos.Y, c4Pos.Z + 8f), new QAngle(0, 180, 0), Vector.Zero);
-                    Server.ExecuteCommand("bot_knives_only 0; bot_dont_shoot 1; bot_stop 0");
+                    Server.ExecuteCommand("bot_knives_only 0; bot_dont_shoot 0; bot_stop 0");
 
                     return new { ok = true, error = (string?)null };
                 });
