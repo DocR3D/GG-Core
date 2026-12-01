@@ -21,9 +21,12 @@ public class QaOraclePlugin : BasePlugin
     private HttpListener? _listener;
     private CancellationTokenSource? _cts;
     private Task? _listenTask;
+    private bool _freezeCt;
+    private Vector? _freezeCtPos;
 
     public override void Load(bool hotReload)
     {
+        RegisterListener<Listeners.OnTick>(OnTick);
         _cts = new CancellationTokenSource();
         _listener = new HttpListener();
         _listener.Prefixes.Add("http://+:27080/");
@@ -31,6 +34,13 @@ public class QaOraclePlugin : BasePlugin
 
         _listenTask = Task.Run(() => ListenLoopAsync(_cts.Token));
         Console.WriteLine("[GGCore.QaOracle] HTTP QA Oracle listening on :27080");
+    }
+
+    private void OnTick()
+    {
+        if (!_freezeCt || _freezeCtPos == null) return;
+        var ct = Utilities.GetPlayers().FirstOrDefault(p => p.IsValid && !p.IsHLTV && p.PawnIsAlive && p.TeamNum == (int)CsTeam.CounterTerrorist);
+        ct?.PlayerPawn.Value?.Teleport(_freezeCtPos, null, Vector.Zero);
     }
 
     public override void Unload(bool hotReload)
@@ -215,8 +225,9 @@ public class QaOraclePlugin : BasePlugin
                     if (ct?.PlayerPawn.Value != null)
                     {
                         ct.RemoveWeapons();
-                        ct.PlayerPawn.Value.MoveType = MoveType_t.MOVETYPE_NONE;
-                        Utilities.SetStateChanged(ct.PlayerPawn.Value, "CBaseEntity", "m_MoveType");
+                        var p = ct.PlayerPawn.Value.AbsOrigin;
+                        _freezeCtPos = p == null ? null : new Vector(p.X, p.Y, p.Z);
+                        _freezeCt = _freezeCtPos != null;
                     }
 
                     var hadC4 = t.PlayerPawn.Value.WeaponServices?.MyWeapons
@@ -237,6 +248,7 @@ public class QaOraclePlugin : BasePlugin
             {
                 var result = await RunOnMainThreadAsync(() =>
                 {
+                    _freezeCt = false;
                     var ct = Utilities.GetPlayers().FirstOrDefault(p => p.IsValid && !p.IsHLTV && p.PawnIsAlive && p.TeamNum == (int)CsTeam.CounterTerrorist);
                     if (ct?.PlayerPawn.Value == null) return new { ok = false, error = "missing alive CT bot" };
 
