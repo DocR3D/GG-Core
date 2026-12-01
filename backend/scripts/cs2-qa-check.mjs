@@ -472,7 +472,7 @@ async function main() {
         }, { timeoutMs: 20000, intervalMs: 400, label: 'bots CT/T prêts pour bomb plant' });
 
         const plantSetup = await oraclePost('/qa/setup-bomb-plant', {});
-        console.log(`  ℹ️  setup-bomb-plant -> x=${plantSetup.x}, y=${plantSetup.y}, z=${plantSetup.z}`);
+        console.log(`  ℹ️  setup-bomb-plant -> x=${plantSetup.x}, y=${plantSetup.y}, z=${plantSetup.z}, inBombZone=${plantSetup.inBombZone}, hadC4=${plantSetup.hadC4}`);
         let lastPlantTypes = [];
         const plantedEv = await waitUntil(async () => {
           const evs = await api('GET', `/api/matches/${matchId}/events?limit=500`);

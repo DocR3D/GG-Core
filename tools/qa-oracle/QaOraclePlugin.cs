@@ -204,22 +204,26 @@ public class QaOraclePlugin : BasePlugin
                     var maxs = target.Collision?.Maxs ?? Vector.Zero;
                     var cx = origin.X + (mins.X + maxs.X) * 0.5f;
                     var cy = origin.Y + (mins.Y + maxs.Y) * 0.5f;
-                    var cz = origin.Z + mins.Z + 8f;
+                    var cz = origin.Z + mins.Z + 32f;
                     if (Math.Abs(cx) < 1f && Math.Abs(cy) < 1f)
                     {
                         // Fallback connu pour de_inferno site A si la brush entity n'expose pas ses bounds
-                        cx = 2080f; cy = 440f; cz = 168f;
+                        cx = 2080f; cy = 440f; cz = 180f;
                     }
 
                     var ct = Utilities.GetPlayers().FirstOrDefault(p => p.IsValid && !p.IsHLTV && p.PawnIsAlive && p.TeamNum == (int)CsTeam.CounterTerrorist);
                     if (ct != null) ct.RemoveWeapons();
 
-                    t.RemoveWeapons();
-                    t.GiveNamedItem("weapon_c4");
+                    var hasC4 = t.PlayerPawn.Value.WeaponServices?.MyWeapons
+                        .Any(w => w.Value?.DesignerName == "weapon_c4") ?? false;
+                    if (!hasC4)
+                    {
+                        t.GiveNamedItem("weapon_c4");
+                    }
                     t.PlayerPawn.Value.Teleport(new Vector(cx, cy, cz), new QAngle(0, 0, 0), Vector.Zero);
-                    Server.ExecuteCommand("bot_knives_only 0; bot_dont_shoot 1; bot_defer_to_human_goals 0; bot_stop 0");
+                    Server.ExecuteCommand("mp_give_player_c4 1; bot_knives_only 0; bot_dont_shoot 1; bot_defer_to_human_goals 0; bot_stop 0");
 
-                    return new { ok = true, error = (string?)null, x = cx, y = cy, z = cz };
+                    return new { ok = true, error = (string?)null, x = cx, y = cy, z = cz, inBombZone = t.PlayerPawn.Value.InBombZone, hadC4 = hasC4 };
                 });
 
                 await WriteJsonAsync(ctx.Response, result.ok ? 200 : 400, JsonSerializer.Serialize(result));
