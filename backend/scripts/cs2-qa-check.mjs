@@ -505,15 +505,21 @@ async function main() {
         console.log(`  ✅ bomb_planted capturé : ${JSON.stringify(plantedEv.payload)}`);
 
         await oracleKillTeam('T');
-        await oraclePost('/qa/defuse-bomb', {});
+        const defSetup = await oraclePost('/qa/defuse-bomb', {});
+        console.log(`  ℹ️  defuse-bomb -> c4=(${Math.round(defSetup.x)}, ${Math.round(defSetup.y)}, ${Math.round(defSetup.z)})`);
 
         let lastDefuseTypes = [];
+        let lastDefusePlayers = [];
         let retriedDefuse = false;
         const defuseStart = Date.now();
         const defusedEv = await waitUntil(async () => {
-          const evs = await api('GET', `/api/matches/${matchId}/events?limit=500`);
+          const [evs, st] = await Promise.all([
+            api('GET', `/api/matches/${matchId}/events?limit=500`),
+            oracleGet('/qa/state'),
+          ]);
           const recent = Array.isArray(evs) ? evs.slice(baseIdx) : [];
           lastDefuseTypes = recent.map((e) => e.type === 'team_round_win' ? `team_round_win(${e.payload?.reason})` : e.type);
+          lastDefusePlayers = (st.players || []).map((p) => ({ team: p.team, alive: p.alive, pos: p.pos }));
           const hasBegin = recent.some((e) => e.type === 'defuse_begin');
           const winDefuse = recent.find((e) => e.type === 'bomb_defused' || (e.type === 'team_round_win' && e.payload?.reason === 'defused'));
           if (hasBegin && winDefuse) return winDefuse;
@@ -525,7 +531,7 @@ async function main() {
         }, {
           timeoutMs: 30000,
           intervalMs: 400,
-          label: () => `événements defuse_begin + team_round_win(defused)/bomb_defused | expected: defuse_begin + defused | got: ${JSON.stringify(lastDefuseTypes)}`,
+          label: () => `événements defuse_begin + team_round_win(defused)/bomb_defused | expected: defuse_begin + defused | got: events=${JSON.stringify(lastDefuseTypes)}, players=${JSON.stringify(lastDefusePlayers)}`,
         });
         console.log(`  ✅ Defuse capturé (${defusedEv.type}) : ${JSON.stringify(defusedEv.payload)}`);
       });

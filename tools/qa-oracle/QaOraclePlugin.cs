@@ -250,20 +250,20 @@ public class QaOraclePlugin : BasePlugin
                 {
                     _freezeCt = false;
                     var ct = Utilities.GetPlayers().FirstOrDefault(p => p.IsValid && !p.IsHLTV && p.PawnIsAlive && p.TeamNum == (int)CsTeam.CounterTerrorist);
-                    if (ct?.PlayerPawn.Value == null) return new { ok = false, error = "missing alive CT bot" };
+                    if (ct?.PlayerPawn.Value == null) return new { ok = false, error = (string?)"missing alive CT bot", x = 0f, y = 0f, z = 0f };
 
                     var c4 = Utilities.FindAllEntitiesByDesignerName<CPlantedC4>("planted_c4").FirstOrDefault();
                     var c4Pos = c4?.AbsOrigin;
-                    if (c4Pos == null) return new { ok = false, error = "no planted_c4 found" };
+                    if (c4Pos == null) return new { ok = false, error = (string?)"no planted_c4 found", x = 0f, y = 0f, z = 0f };
 
                     ct.PlayerPawn.Value.MoveType = MoveType_t.MOVETYPE_WALK;
                     Utilities.SetStateChanged(ct.PlayerPawn.Value, "CBaseEntity", "m_MoveType");
                     ct.GiveNamedItem("weapon_knife");
                     ct.GiveNamedItem("item_defuser");
-                    ct.PlayerPawn.Value.Teleport(new Vector(c4Pos.X, c4Pos.Y, c4Pos.Z + 16f), new QAngle(45, 0, 0), Vector.Zero);
+                    ct.PlayerPawn.Value.Teleport(new Vector(c4Pos.X, c4Pos.Y, c4Pos.Z + 4f), new QAngle(45, 0, 0), Vector.Zero);
                     Server.ExecuteCommand("bot_knives_only 0; bot_dont_shoot 0; bot_defer_to_human_goals 0; bot_stop 0");
 
-                    return new { ok = true, error = (string?)null };
+                    return new { ok = true, error = (string?)null, x = c4Pos.X, y = c4Pos.Y, z = c4Pos.Z };
                 });
 
                 await WriteJsonAsync(ctx.Response, result.ok ? 200 : 400, JsonSerializer.Serialize(result));
