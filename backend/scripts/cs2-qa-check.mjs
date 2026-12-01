@@ -418,13 +418,14 @@ async function main() {
           map: 'de_inferno',
           players: playersFor('T'),
         });
+        await oracleExec('mp_overtime_enable 1; mp_overtime_maxrounds 6; mp_overtime_startmoney 10000; mp_overtime_halftime_pausetimer 0; mp_ignore_round_win_conditions 0');
         await oraclePost('/qa/write-backup', { fileName: vdf12_12.fileName, content: vdf12_12.content });
         await oracleExec(vdf12_12.rconCommand);
         await waitUntil(async () => {
           const s = await oracleGet('/qa/state');
           return s.teams.ct.score === 12 && s.teams.t.score === 12 && s.gameRules?.totalRoundsPlayed === 24;
         }, { timeoutMs: 12000, intervalMs: 400, label: 'VDF 12-12 chargé dans CS2' });
-        await oracleExec('mp_unpause_match; mp_freezetime 1; mp_round_restart_delay 1');
+        await oracleExec('mp_overtime_enable 1; mp_overtime_maxrounds 6; mp_unpause_match; mp_freezetime 1; mp_round_restart_delay 1');
         await oraclePost('/qa/respawn-bots', {});
 
         let lastOtState = null;
@@ -474,11 +475,18 @@ async function main() {
         }, { timeoutMs: 15000, intervalMs: 400, label: 'bot CT vivant au 13e round (12-0)' });
         await oracleKillTeam('CT');
 
+        const reviewRes = await waitUntil(async () => {
+          const r = await api('GET', `/api/matches/${matchId}/review`);
+          return r.review ? r.review : null;
+        }, { timeoutMs: 15000, intervalMs: 400, label: 'ouverture review GG-Core après Game Over CS2 discordant' });
+        console.log(`  ✅ Review détectée : reason=${reviewRes.reason}, server=${reviewRes.serverScore.ct}-${reviewRes.serverScore.t}, gg=${reviewRes.ggScore.ct}-${reviewRes.ggScore.t}`);
+
+        await api('POST', `/api/matches/${matchId}/review/accept-server`);
         const postSnap = await waitUntil(async () => {
           const snap = await api('GET', `/api/matches/${matchId}/snapshot`);
           return snap.phase === 'postgame' ? snap : null;
-        }, { timeoutMs: 20000, intervalMs: 400, label: 'passage automatique en postgame après Game Over CS2' });
-        console.log(`  ✅ Game Over CS2 détecté -> phase=${postSnap.phase} (${postSnap.score.ct}-${postSnap.score.t})`);
+        }, { timeoutMs: 10000, intervalMs: 300, label: 'passage en postgame après accept-server' });
+        console.log(`  ✅ Game Over CS2 + accept-server -> phase=${postSnap.phase} (${postSnap.score.ct}-${postSnap.score.t})`);
       });
     }
 
