@@ -267,14 +267,14 @@ async function main() {
       const forgedState = {
         round: 3,
         homeSide: 'CT',
-        score: { home: 1, away: 1 },
+        home: { score: 1, lossStreak: 1 },
+        away: { score: 1, lossStreak: 1 },
         halves: [],
-        lossStreak: { home: 1, away: 1 },
         map: 'de_inferno',
         players: [
           {
             steamId: '76561198000000001',
-            side: 'CT',
+            team: 'home',
             money: 8500,
             armour: 100,
             helmet: true,
@@ -283,12 +283,12 @@ async function main() {
           },
           {
             steamId: '76561198000000002',
-            side: 'T',
+            team: 'away',
             money: 4200,
             armour: 100,
             helmet: false,
             kit: false,
-            items: ['weapon_ak47', 'weapon_glock', 'weapon_knife'],
+            items: ['weapon_ak47', 'weapon_glock', 'weapon_knife_t'],
           },
         ],
       };
