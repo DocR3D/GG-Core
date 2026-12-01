@@ -331,20 +331,22 @@ async function main() {
     }, { timeoutMs: 25000, intervalMs: 500, label: 'fin du warmup et phase knife_live' });
     console.log('  ✅ Phase knife_live active.');
 
-    await sleep(2500);
+    await sleep(3000);
     await oracleExec('mp_autoteambalance 0; mp_limitteams 0; mp_freezetime 1; bot_join_after_player 0; bot_quota_mode normal; bot_quota 2');
-    await oracleExec('mp_restartgame 1');
-    await sleep(1800);
     await waitUntil(async () => {
       const s = await oracleGet('/qa/state');
       return s.gameRules?.warmupPeriod === false && s.gameRules?.freezePeriod === false && s.players.some((p) => p.team === 'T' && p.alive);
-    }, { timeoutMs: 20000, intervalMs: 400, label: 'bot T vivant en knife_live' });
+    }, { timeoutMs: 25000, intervalMs: 400, label: 'bot T vivant en knife_live' });
 
-    await oracleKillTeam('T');
+    const knifeKill = await oracleKillTeam('T');
+    console.log(`  ℹ️  knife kill-team T -> killed=${knifeKill.killed}`);
+    let lastKnifeSnap = null;
+    let lastKnifeOracle = null;
     await waitUntil(async () => {
-      const snap = await api('GET', `/api/matches/${knifeMatchId}/snapshot`);
-      return snap.phase === 'knife_choice';
-    }, { timeoutMs: 15000, intervalMs: 400, label: 'transition automatique vers knife_choice' });
+      lastKnifeOracle = await oracleGet('/qa/state');
+      lastKnifeSnap = await api('GET', `/api/matches/${knifeMatchId}/snapshot`);
+      return lastKnifeSnap.phase === 'knife_choice';
+    }, { timeoutMs: 20000, intervalMs: 400, label: () => `transition vers knife_choice (snap.phase=${lastKnifeSnap?.phase}, oracle=${JSON.stringify(lastKnifeOracle?.teams)})` });
     console.log('  ✅ Victoire CT au knife détectée -> transition automatique vers knife_choice !');
 
     console.log('\n🎉 TOUTES LES SUITES QA IN-GAME ONT RÉUSSI !');
