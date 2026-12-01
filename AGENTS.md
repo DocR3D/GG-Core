@@ -140,3 +140,18 @@ make e2e-tournament
 Si un répertoire `memory-bank/` est présent localement sur le poste de travail :
 - L'agent doit le consulter au début de chaque session pour connaître le focus actuel (`activeContext.md`) et l'avancement (`progress.md`).
 - L'agent doit auto-mettre à jour ces fichiers à la fin de chaque étape significative.
+
+---
+
+## 🤝 8. Règles Contributeurs & Vibe Coding
+
+Tout agent IA travaillant pour un contributeur doit respecter strictement ces garde-fous :
+
+1. **Toujours travailler sur une branche dédiée** (`feat/<nom>` ou `fix/<nom>`), jamais directement sur `main`.
+2. **Zones protégées (ne pas modifier sans demande explicite du mainteneur `@DocR3D`)** :
+   - `.github/` (workflows CI, `CODEOWNERS`, templates)
+   - `backend/eslint.config.mjs`, `backend/jest.config.ts`, `backend/tsconfig.json`
+   - `test/fixtures/expected-outcomes.json` (ne jamais lancer `UPDATE_GOLDEN=1` pour "faire passer" un test en échec)
+   - `frontend/` (ancien front React + Vite transitoire ; le front actif est dans le dépôt voisin `GGCoreFront`)
+3. **Interdiction de contourner les vérifications** : ne jamais ajouter `eslint-disable`, `@ts-ignore`, `@ts-expect-error` ou le type `any` pour masquer une erreur. Corriger la cause réelle.
+4. **Avant d'ouvrir une PR** : lancer `make check` (ou `npm run typecheck && npm run lint && npm test` dans `backend/`), puis remplir clairement le template de Pull Request en expliquant les changements en français simple.
