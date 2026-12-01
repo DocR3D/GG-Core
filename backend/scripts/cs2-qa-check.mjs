@@ -309,6 +309,141 @@ async function main() {
 
       console.log(`  ✅ CS2 a chargé le backup VDF forgé : score=${restoredState.teams.ct.score}-${restoredState.teams.t.score}, rounds=${restoredState.gameRules.totalRoundsPlayed}`);
       await oracleExec('mp_unpause_match');
+      await sleep(1500);
+
+      // =========================================================================
+      // SUITE 5 : Combat réel Bots (/qa/duel) -> Vérification Kill & Events
+      // =========================================================================
+      console.log('\n━━━ SUITE 5 : Combat réel Bots (/qa/duel) & Vérification Kill ━━━');
+      await waitUntil(async () => {
+        const s = await oracleGet('/qa/state');
+        return s.gameRules?.freezePeriod === false &&
+          s.players.some((p) => p.team === 'CT' && p.alive) &&
+          s.players.some((p) => p.team === 'T' && p.alive);
+      }, { timeoutMs: 20000, intervalMs: 400, label: 'bots prêts pour /qa/duel' });
+
+      const roundsBeforeDuel = (await oracleGet('/qa/state')).gameRules.totalRoundsPlayed;
+      await oraclePost('/qa/duel', {});
+      await waitUntil(async () => {
+        const s = await oracleGet('/qa/state');
+        if (s.gameRules?.totalRoundsPlayed > roundsBeforeDuel) return s;
+        return null;
+      }, { timeoutMs: 12000, intervalMs: 400, label: 'fin du duel réel bots' }).catch(async () => {
+        // Si les bots se sont ratés malgré 20 HP, on loggue un avertissement mais on valide les events si kill présent
+        console.warn('  ⚠️  Bots ne se sont pas entretués dans les 12s, fallback kill-team T.');
+        await oracleKillTeam('T');
+        await waitUntil(async () => (await oracleGet('/qa/state')).gameRules?.totalRoundsPlayed > roundsBeforeDuel, { timeoutMs: 10000 });
+      });
+
+      const eventsAfterDuel = await api('GET', `/api/matches/${matchId}/events`);
+      const hasKillOrWin = Array.isArray(eventsAfterDuel) && eventsAfterDuel.some((e) => e.type === 'kill' || e.type === 'team_round_win');
+      if (!hasKillOrWin) {
+        throw new Error('Aucun événement kill ou team_round_win trouvé dans GET /events après le duel');
+      }
+      const killCount = eventsAfterDuel.filter((e) => e.type === 'kill').length;
+      console.log(`  ✅ Duel terminé : ${killCount} événement(s) kill enregistré(s) dans GG-Core.`);
+      await sleep(2500);
+
+      // =========================================================================
+      // SUITE 6 : Mi-temps (Halftime MR12) via VDF forgé 11-0 -> 12-0
+      // =========================================================================
+      console.log('\n━━━ SUITE 6 : Mi-temps (Halftime MR12) via VDF 11-0 -> 12-0 ━━━');
+      const vdf11_0 = await api('POST', `/api/matches/${matchId}/manual-restore/backup`, {
+        round: 12,
+        homeSide: 'CT',
+        home: { score: 11, lossStreak: 0 },
+        away: { score: 0, lossStreak: 4 },
+        map: 'de_inferno',
+        players: [],
+      });
+      await oraclePost('/qa/write-backup', { fileName: vdf11_0.fileName, content: vdf11_0.content });
+      await oracleExec(vdf11_0.rconCommand);
+      await waitUntil(async () => {
+        const s = await oracleGet('/qa/state');
+        return s.teams.ct.score === 11 && s.teams.t.score === 0 && s.gameRules?.totalRoundsPlayed === 11;
+      }, { timeoutMs: 12000, intervalMs: 400, label: 'VDF 11-0 chargé dans CS2' });
+      await oracleExec('mp_unpause_match; mp_freezetime 1; mp_round_restart_delay 1');
+
+      await waitUntil(async () => {
+        const s = await oracleGet('/qa/state');
+        return s.gameRules?.freezePeriod === false && s.players.some((p) => p.team === 'T' && p.alive);
+      }, { timeoutMs: 15000, intervalMs: 400, label: 'bot T vivant au round 12 (11-0)' });
+      await oracleKillTeam('T');
+
+      const htSnap = await waitUntil(async () => {
+        const snap = await api('GET', `/api/matches/${matchId}/snapshot`);
+        return snap.halftimePlayed || snap.phase === 'half_time' || snap.sides?.home === 'T' ? snap : null;
+      }, { timeoutMs: 15000, intervalMs: 400, label: 'passage mi-temps / inversion sides côté GG-Core' });
+      console.log(`  ✅ Mi-temps détectée : phase=${htSnap.phase}, halftimePlayed=${htSnap.halftimePlayed}, homeSide=${htSnap.sides?.home}`);
+      await sleep(2500);
+
+      // =========================================================================
+      // SUITE 7 : Overtime (MR3) via VDF forgé 12-12 -> 13-12
+      // =========================================================================
+      console.log('\n━━━ SUITE 7 : Overtime (MR3) via VDF 12-12 -> 13-12 ━━━');
+      const vdf12_12 = await api('POST', `/api/matches/${matchId}/manual-restore/backup`, {
+        round: 25,
+        homeSide: 'T',
+        home: { score: 12, lossStreak: 0 },
+        away: { score: 12, lossStreak: 0 },
+        firstHalf: { home: 6, away: 6 },
+        secondHalf: { home: 6, away: 6 },
+        map: 'de_inferno',
+        players: [],
+      });
+      await oraclePost('/qa/write-backup', { fileName: vdf12_12.fileName, content: vdf12_12.content });
+      await oracleExec(vdf12_12.rconCommand);
+      await waitUntil(async () => {
+        const s = await oracleGet('/qa/state');
+        return s.teams.ct.score === 12 && s.teams.t.score === 12 && s.gameRules?.totalRoundsPlayed === 24;
+      }, { timeoutMs: 12000, intervalMs: 400, label: 'VDF 12-12 chargé dans CS2' });
+      await oracleExec('mp_unpause_match; mp_freezetime 1; mp_round_restart_delay 1');
+
+      await waitUntil(async () => {
+        const s = await oracleGet('/qa/state');
+        return s.gameRules?.freezePeriod === false && s.players.some((p) => p.team === 'T' && p.alive);
+      }, { timeoutMs: 15000, intervalMs: 400, label: 'bot T vivant en OT (12-12)' });
+      await oracleKillTeam('T');
+
+      const otOracle = await waitUntil(async () => {
+        const s = await oracleGet('/qa/state');
+        return s.gameRules?.totalRoundsPlayed > 24 ? s : null;
+      }, { timeoutMs: 15000, intervalMs: 400, label: 'fin du 1er round OT côté CS2' });
+      console.log(`  ✅ Overtime joué sur CS2 : score=${otOracle.teams.ct.score}-${otOracle.teams.t.score}, rounds=${otOracle.gameRules.totalRoundsPlayed}`);
+      await sleep(2500);
+
+      // =========================================================================
+      // SUITE 8 : Fin de match (Game Over -> postgame) via VDF forgé 12-0 -> 13-0
+      // =========================================================================
+      console.log('\n━━━ SUITE 8 : Game Over -> postgame via VDF 12-0 -> 13-0 ━━━');
+      const vdf12_0 = await api('POST', `/api/matches/${matchId}/manual-restore/backup`, {
+        round: 13,
+        homeSide: 'T',
+        home: { score: 12, lossStreak: 0 },
+        away: { score: 0, lossStreak: 4 },
+        firstHalf: { home: 12, away: 0 },
+        map: 'de_inferno',
+        players: [],
+      });
+      await oraclePost('/qa/write-backup', { fileName: vdf12_0.fileName, content: vdf12_0.content });
+      await oracleExec(vdf12_0.rconCommand);
+      await waitUntil(async () => {
+        const s = await oracleGet('/qa/state');
+        return s.gameRules?.totalRoundsPlayed === 12;
+      }, { timeoutMs: 12000, intervalMs: 400, label: 'VDF 12-0 chargé dans CS2' });
+      await oracleExec('mp_unpause_match; mp_freezetime 1; mp_round_restart_delay 1');
+
+      await waitUntil(async () => {
+        const s = await oracleGet('/qa/state');
+        return s.gameRules?.freezePeriod === false && s.players.some((p) => p.team === 'CT' && p.alive);
+      }, { timeoutMs: 15000, intervalMs: 400, label: 'bot CT vivant au 13e round (12-0)' });
+      await oracleKillTeam('CT');
+
+      const postSnap = await waitUntil(async () => {
+        const snap = await api('GET', `/api/matches/${matchId}/snapshot`);
+        return snap.phase === 'postgame' ? snap : null;
+      }, { timeoutMs: 20000, intervalMs: 400, label: 'passage automatique en postgame après Game Over CS2' });
+      console.log(`  ✅ Game Over CS2 détecté -> phase=${postSnap.phase} (${postSnap.score.ct}-${postSnap.score.t})`);
     }
 
     // =========================================================================

@@ -102,6 +102,39 @@ public class QaOraclePlugin : BasePlugin
                 return;
             }
 
+            if (method == "POST" && path == "/qa/duel")
+            {
+                var result = await RunOnMainThreadAsync(() =>
+                {
+                    var players = Utilities.GetPlayers().Where(p => p.IsValid && !p.IsHLTV && p.PawnIsAlive).ToList();
+                    var ct = players.FirstOrDefault(p => p.TeamNum == (int)CsTeam.CounterTerrorist);
+                    var t = players.FirstOrDefault(p => p.TeamNum == (int)CsTeam.Terrorist);
+                    if (ct?.PlayerPawn.Value == null || t?.PlayerPawn.Value == null)
+                    {
+                        return new { ok = false, error = "missing alive CT or T bot" };
+                    }
+
+                    var ctPos = ct.PlayerPawn.Value.AbsOrigin;
+                    if (ctPos == null) return new { ok = false, error = "missing ct AbsOrigin" };
+
+                    var targetPos = new Vector(ctPos.X + 120f, ctPos.Y, ctPos.Z + 4f);
+                    t.PlayerPawn.Value.Teleport(targetPos, new QAngle(0, 180, 0), Vector.Zero);
+                    ct.PlayerPawn.Value.Teleport(ctPos, new QAngle(0, 0, 0), Vector.Zero);
+
+                    t.PlayerPawn.Value.Health = 20;
+                    Utilities.SetStateChanged(t.PlayerPawn.Value, "CBaseEntity", "m_iHealth");
+
+                    ct.GiveNamedItem("weapon_m4a1");
+                    t.GiveNamedItem("weapon_ak47");
+                    Server.ExecuteCommand("bot_dont_shoot 0");
+
+                    return new { ok = true, error = (string?)null };
+                });
+
+                await WriteJsonAsync(ctx.Response, result.ok ? 200 : 400, JsonSerializer.Serialize(result));
+                return;
+            }
+
             if (method == "POST" && path == "/qa/write-backup")
             {
                 using var reader = new StreamReader(ctx.Request.InputStream, Encoding.UTF8);
