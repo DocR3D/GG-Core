@@ -325,16 +325,19 @@ async function main() {
 
     await api('POST', `/api/matches/${knifeMatchId}/force-start`);
     await waitUntil(async () => {
+      const state = await oracleGet('/qa/state');
       const snap = await api('GET', `/api/matches/${knifeMatchId}/snapshot`);
-      return snap.phase === 'knife_live';
-    }, { timeoutMs: 15000, intervalMs: 400, label: 'phase knife_live' });
+      return state.gameRules?.warmupPeriod === false && snap.phase === 'knife_live';
+    }, { timeoutMs: 25000, intervalMs: 500, label: 'fin du warmup et phase knife_live' });
     console.log('  ✅ Phase knife_live active.');
 
-    await sleep(3000);
+    await sleep(2500);
     await oracleExec('mp_autoteambalance 0; mp_limitteams 0; mp_freezetime 1; bot_join_after_player 0; bot_quota_mode normal; bot_quota 2');
+    await oracleExec('mp_restartgame 1');
+    await sleep(1800);
     await waitUntil(async () => {
       const s = await oracleGet('/qa/state');
-      return s.gameRules?.freezePeriod === false && s.players.some((p) => p.team === 'T' && p.alive);
+      return s.gameRules?.warmupPeriod === false && s.gameRules?.freezePeriod === false && s.players.some((p) => p.team === 'T' && p.alive);
     }, { timeoutMs: 20000, intervalMs: 400, label: 'bot T vivant en knife_live' });
 
     await oracleKillTeam('T');
