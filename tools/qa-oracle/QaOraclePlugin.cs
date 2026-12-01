@@ -194,10 +194,10 @@ public class QaOraclePlugin : BasePlugin
                 var result = await RunOnMainThreadAsync(() =>
                 {
                     var t = Utilities.GetPlayers().FirstOrDefault(p => p.IsValid && !p.IsHLTV && p.PawnIsAlive && p.TeamNum == (int)CsTeam.Terrorist);
-                    if (t?.PlayerPawn.Value == null) return new { ok = false, error = "missing alive T bot", x = 0f, y = 0f, z = 0f };
+                    if (t?.PlayerPawn.Value == null) return new { ok = false, error = (string?)"missing alive T bot", x = 0f, y = 0f, z = 0f, inBombZone = false, hadC4 = false };
 
                     var target = Utilities.FindAllEntitiesByDesignerName<CBaseEntity>("func_bomb_target").FirstOrDefault();
-                    if (target == null) return new { ok = false, error = "no func_bomb_target on map", x = 0f, y = 0f, z = 0f };
+                    if (target == null) return new { ok = false, error = (string?)"no func_bomb_target on map", x = 0f, y = 0f, z = 0f, inBombZone = false, hadC4 = false };
 
                     var origin = target.AbsOrigin ?? Vector.Zero;
                     var mins = target.Collision?.Mins ?? Vector.Zero;
