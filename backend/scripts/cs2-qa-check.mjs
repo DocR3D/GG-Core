@@ -354,7 +354,7 @@ async function main() {
         home: { score: 11, lossStreak: 0 },
         away: { score: 0, lossStreak: 4 },
         map: 'de_inferno',
-        players: [],
+        players: forgedState.players,
       });
       await oraclePost('/qa/write-backup', { fileName: vdf11_0.fileName, content: vdf11_0.content });
       await oracleExec(vdf11_0.rconCommand);
@@ -389,7 +389,7 @@ async function main() {
         firstHalf: { home: 6, away: 6 },
         secondHalf: { home: 6, away: 6 },
         map: 'de_inferno',
-        players: [],
+        players: forgedState.players,
       });
       await oraclePost('/qa/write-backup', { fileName: vdf12_12.fileName, content: vdf12_12.content });
       await oracleExec(vdf12_12.rconCommand);
@@ -423,7 +423,7 @@ async function main() {
         away: { score: 0, lossStreak: 4 },
         firstHalf: { home: 12, away: 0 },
         map: 'de_inferno',
-        players: [],
+        players: forgedState.players,
       });
       await oraclePost('/qa/write-backup', { fileName: vdf12_0.fileName, content: vdf12_0.content });
       await oracleExec(vdf12_0.rconCommand);
