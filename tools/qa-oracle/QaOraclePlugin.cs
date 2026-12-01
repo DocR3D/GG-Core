@@ -204,11 +204,18 @@ public class QaOraclePlugin : BasePlugin
                     var maxs = target.Collision?.Maxs ?? Vector.Zero;
                     var cx = origin.X + (mins.X + maxs.X) * 0.5f;
                     var cy = origin.Y + (mins.Y + maxs.Y) * 0.5f;
-                    var cz = origin.Z + (mins.Z + maxs.Z) * 0.5f + 16f;
+                    var cz = origin.Z + mins.Z + 8f;
+                    if (Math.Abs(cx) < 1f && Math.Abs(cy) < 1f)
+                    {
+                        // Fallback connu pour de_inferno site A si la brush entity n'expose pas ses bounds
+                        cx = 2080f; cy = 440f; cz = 168f;
+                    }
 
-                    t.PlayerPawn.Value.Teleport(new Vector(cx, cy, cz), new QAngle(0, 0, 0), Vector.Zero);
+                    t.RemoveWeapons();
+                    t.GiveNamedItem("weapon_knife");
                     t.GiveNamedItem("weapon_c4");
-                    Server.ExecuteCommand("bot_knives_only 1; bot_dont_shoot 1; bot_stop 0");
+                    t.PlayerPawn.Value.Teleport(new Vector(cx, cy, cz), new QAngle(0, 0, 0), Vector.Zero);
+                    Server.ExecuteCommand("bot_knives_only 1; bot_dont_shoot 1; bot_defer_to_human_goals 0; bot_stop 0");
 
                     return new { ok = true, error = (string?)null, x = cx, y = cy, z = cz };
                 });

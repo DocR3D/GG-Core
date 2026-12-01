@@ -471,7 +471,8 @@ async function main() {
             s.players.some((p) => p.team === 'CT' && p.alive);
         }, { timeoutMs: 20000, intervalMs: 400, label: 'bots CT/T prêts pour bomb plant' });
 
-        await oraclePost('/qa/setup-bomb-plant', {});
+        const plantSetup = await oraclePost('/qa/setup-bomb-plant', {});
+        console.log(`  ℹ️  setup-bomb-plant -> x=${plantSetup.x}, y=${plantSetup.y}, z=${plantSetup.z}`);
         let lastPlantTypes = [];
         const plantedEv = await waitUntil(async () => {
           const evs = await api('GET', `/api/matches/${matchId}/events?limit=500`);
