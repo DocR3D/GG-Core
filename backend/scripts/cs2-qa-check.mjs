@@ -263,6 +263,27 @@ async function main() {
       }
       console.log(`  ✅ Draft round 2 généré depuis la mémoire GG-Core (map=${draft.state.map}, next=${draft.next})`);
 
+      const playersFor = (homeSide) => [
+        {
+          steamId: '76561198000000001',
+          team: 'home',
+          money: 8500,
+          armor: 100,
+          helmet: true,
+          defuseKit: homeSide === 'CT',
+          items: ['weapon_m4a1', 'weapon_usp_silencer', 'weapon_knife'],
+        },
+        {
+          steamId: '76561198000000002',
+          team: 'away',
+          money: 4200,
+          armor: 100,
+          helmet: false,
+          defuseKit: homeSide === 'T',
+          items: ['weapon_ak47', 'weapon_glock', 'weapon_knife_t'],
+        },
+      ];
+
       // Forger un état précis pour le round 3 (score 1-1 -> 2 rounds joués) et vérifier que CS2 le charge !
       const forgedState = {
         round: 3,
@@ -271,26 +292,7 @@ async function main() {
         away: { score: 1, lossStreak: 1 },
         halves: [],
         map: 'de_inferno',
-        players: [
-          {
-            steamId: '76561198000000001',
-            team: 'home',
-            money: 8500,
-            armor: 100,
-            helmet: true,
-            defuseKit: true,
-            items: ['weapon_m4a1', 'weapon_usp_silencer', 'weapon_knife'],
-          },
-          {
-            steamId: '76561198000000002',
-            team: 'away',
-            money: 4200,
-            armor: 100,
-            helmet: false,
-            defuseKit: false,
-            items: ['weapon_ak47', 'weapon_glock', 'weapon_knife_t'],
-          },
-        ],
+        players: playersFor('CT'),
       };
 
       const backup = await api('POST', `/api/matches/${matchId}/manual-restore/backup`, forgedState);
@@ -389,7 +391,7 @@ async function main() {
         firstHalf: { home: 6, away: 6 },
         secondHalf: { home: 6, away: 6 },
         map: 'de_inferno',
-        players: forgedState.players,
+        players: playersFor('T'),
       });
       await oraclePost('/qa/write-backup', { fileName: vdf12_12.fileName, content: vdf12_12.content });
       await oracleExec(vdf12_12.rconCommand);
@@ -423,7 +425,7 @@ async function main() {
         away: { score: 0, lossStreak: 4 },
         firstHalf: { home: 12, away: 0 },
         map: 'de_inferno',
-        players: forgedState.players,
+        players: playersFor('T'),
       });
       await oraclePost('/qa/write-backup', { fileName: vdf12_0.fileName, content: vdf12_0.content });
       await oracleExec(vdf12_0.rconCommand);
