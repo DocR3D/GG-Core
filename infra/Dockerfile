@@ -2,7 +2,7 @@
 # Build context expected at repo root. This Dockerfile lives in infra/Dockerfile
 # so in compose use: build: { context: .., dockerfile: infra/Dockerfile }
 
-FROM golang:1.26-alpine AS builder
+FROM golang:1.27-alpine AS builder
 RUN apk add --no-cache git ca-certificates build-base
 WORKDIR /src
 
@@ -20,7 +20,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     go build -trimpath -ldflags "-s -w" -o /out/agentd   ./cmd/agent
 
 # --- Final runtime image
-FROM alpine:3.20
+FROM alpine:3.24
 RUN apk add --no-cache ca-certificates tzdata && adduser -D -u 10001 app
 WORKDIR /app
 COPY --from=builder /out/managerd /app/managerd
