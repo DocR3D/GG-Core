@@ -154,6 +154,91 @@ public class QaOraclePlugin : BasePlugin
                 return;
             }
 
+            if (method == "POST" && path == "/qa/throw-grenades")
+            {
+                var result = await RunOnMainThreadAsync(() =>
+                {
+                    var players = Utilities.GetPlayers().Where(p => p.IsValid && !p.IsHLTV && p.PawnIsAlive).ToList();
+                    var ct = players.FirstOrDefault(p => p.TeamNum == (int)CsTeam.CounterTerrorist);
+                    var t = players.FirstOrDefault(p => p.TeamNum == (int)CsTeam.Terrorist);
+                    if (ct?.PlayerPawn.Value == null || t?.PlayerPawn.Value == null)
+                    {
+                        return new { ok = false, error = "missing alive CT or T bot" };
+                    }
+
+                    var ctPos = ct.PlayerPawn.Value.AbsOrigin;
+                    if (ctPos == null) return new { ok = false, error = "missing ct AbsOrigin" };
+
+                    foreach (var p in new[] { ct, t })
+                    {
+                        p.RemoveWeapons();
+                        p.GiveNamedItem("weapon_knife");
+                        p.GiveNamedItem("weapon_smokegrenade");
+                        p.GiveNamedItem("weapon_flashbang");
+                        p.GiveNamedItem("weapon_hegrenade");
+                    }
+
+                    t.PlayerPawn.Value.Teleport(new Vector(ctPos.X + 200f, ctPos.Y, ctPos.Z + 4f), new QAngle(0, 180, 0), Vector.Zero);
+                    ct.PlayerPawn.Value.Teleport(ctPos, new QAngle(0, 0, 0), Vector.Zero);
+                    Server.ExecuteCommand("bot_knives_only 0; bot_allow_grenades 1; bot_dont_shoot 0; bot_stop 0");
+
+                    return new { ok = true, error = (string?)null };
+                });
+
+                await WriteJsonAsync(ctx.Response, result.ok ? 200 : 400, JsonSerializer.Serialize(result));
+                return;
+            }
+
+            if (method == "POST" && path == "/qa/setup-bomb-plant")
+            {
+                var result = await RunOnMainThreadAsync(() =>
+                {
+                    var t = Utilities.GetPlayers().FirstOrDefault(p => p.IsValid && !p.IsHLTV && p.PawnIsAlive && p.TeamNum == (int)CsTeam.Terrorist);
+                    if (t?.PlayerPawn.Value == null) return new { ok = false, error = "missing alive T bot", x = 0f, y = 0f, z = 0f };
+
+                    var target = Utilities.FindAllEntitiesByDesignerName<CBaseEntity>("func_bomb_target").FirstOrDefault();
+                    if (target == null) return new { ok = false, error = "no func_bomb_target on map", x = 0f, y = 0f, z = 0f };
+
+                    var origin = target.AbsOrigin ?? Vector.Zero;
+                    var mins = target.Collision?.Mins ?? Vector.Zero;
+                    var maxs = target.Collision?.Maxs ?? Vector.Zero;
+                    var cx = origin.X + (mins.X + maxs.X) * 0.5f;
+                    var cy = origin.Y + (mins.Y + maxs.Y) * 0.5f;
+                    var cz = origin.Z + (mins.Z + maxs.Z) * 0.5f + 16f;
+
+                    t.PlayerPawn.Value.Teleport(new Vector(cx, cy, cz), new QAngle(0, 0, 0), Vector.Zero);
+                    t.GiveNamedItem("weapon_c4");
+                    Server.ExecuteCommand("bot_knives_only 1; bot_dont_shoot 1; bot_stop 0");
+
+                    return new { ok = true, error = (string?)null, x = cx, y = cy, z = cz };
+                });
+
+                await WriteJsonAsync(ctx.Response, result.ok ? 200 : 400, JsonSerializer.Serialize(result));
+                return;
+            }
+
+            if (method == "POST" && path == "/qa/defuse-bomb")
+            {
+                var result = await RunOnMainThreadAsync(() =>
+                {
+                    var ct = Utilities.GetPlayers().FirstOrDefault(p => p.IsValid && !p.IsHLTV && p.PawnIsAlive && p.TeamNum == (int)CsTeam.CounterTerrorist);
+                    if (ct?.PlayerPawn.Value == null) return new { ok = false, error = "missing alive CT bot" };
+
+                    var c4 = Utilities.FindAllEntitiesByDesignerName<CPlantedC4>("planted_c4").FirstOrDefault();
+                    var c4Pos = c4?.AbsOrigin;
+                    if (c4Pos == null) return new { ok = false, error = "no planted_c4 found" };
+
+                    ct.GiveNamedItem("item_defuser");
+                    ct.PlayerPawn.Value.Teleport(new Vector(c4Pos.X + 24f, c4Pos.Y, c4Pos.Z + 8f), new QAngle(0, 180, 0), Vector.Zero);
+                    Server.ExecuteCommand("bot_knives_only 1; bot_dont_shoot 1; bot_stop 0");
+
+                    return new { ok = true, error = (string?)null };
+                });
+
+                await WriteJsonAsync(ctx.Response, result.ok ? 200 : 400, JsonSerializer.Serialize(result));
+                return;
+            }
+
             if (method == "POST" && path == "/qa/write-backup")
             {
                 using var reader = new StreamReader(ctx.Request.InputStream, Encoding.UTF8);

@@ -172,9 +172,13 @@ async function main() {
     await api('POST', `/api/tournament/servers/${SERVER_NAME}/release`);
 
     const results = [];
-    const runSuite = async (name, fn) => {
+    const runSuite = async (name, fn, { resetCs2 = true } = {}) => {
       console.log(`\n━━━ ${name} ━━━`);
       try {
+        if (resetCs2) {
+          await oracleExec('mp_unpause_match; mp_restartgame 1; mp_freezetime 1; mp_round_restart_delay 1; bot_knives_only 0; bot_dont_shoot 1');
+          await sleep(2000);
+        }
         await fn();
         results.push({ name, ok: true });
       } catch (err) {
@@ -263,7 +267,7 @@ async function main() {
         console.log(`  ✅ Round ${i + 1} (${winner}) : CS2 [${afterOracle.teams.ct.score}-${afterOracle.teams.t.score}] == GG-Core [${matchedSnap.score.ct}-${matchedSnap.score.t}]`);
         await sleep(2500);
       }
-    });
+    }, { resetCs2: false });
 
     // =========================================================================
     // SUITE 2 : Pause technique & Unpause admin
@@ -411,8 +415,6 @@ async function main() {
       // SUITE 7 : Overtime (MR3) via VDF forgé 12-12 -> 13-12
       // =========================================================================
       await runSuite('SUITE 7 : Overtime (MR3) via VDF 12-12 -> 13-12', async () => {
-        await oracleExec('mp_restartgame 1');
-        await sleep(2000);
         const vdf12_12 = await api('POST', `/api/matches/${matchId}/manual-restore/backup`, {
           round: 25,
           homeSide: 'T',
@@ -456,11 +458,86 @@ async function main() {
       });
 
       // =========================================================================
+      // SUITE 9 : Événements Bomb Plant & Defuse (bomb_planted, bomb_defused)
+      // =========================================================================
+      await runSuite('SUITE 9 : Événements Bomb Plant & Defuse', async () => {
+        const beforeEvents = await api('GET', `/api/matches/${matchId}/events?limit=500`);
+        const baseIdx = Array.isArray(beforeEvents) ? beforeEvents.length : 0;
+
+        await waitUntil(async () => {
+          const s = await oracleGet('/qa/state');
+          return s.gameRules?.freezePeriod === false &&
+            s.players.some((p) => p.team === 'T' && p.alive) &&
+            s.players.some((p) => p.team === 'CT' && p.alive);
+        }, { timeoutMs: 20000, intervalMs: 400, label: 'bots CT/T prêts pour bomb plant' });
+
+        await oraclePost('/qa/setup-bomb-plant', {});
+        let lastPlantTypes = [];
+        const plantedEv = await waitUntil(async () => {
+          const evs = await api('GET', `/api/matches/${matchId}/events?limit=500`);
+          const recent = Array.isArray(evs) ? evs.slice(baseIdx) : [];
+          lastPlantTypes = recent.map((e) => e.type);
+          return recent.find((e) => e.type === 'bomb_planted') || null;
+        }, {
+          timeoutMs: 25000,
+          intervalMs: 400,
+          label: () => `événement bomb_planted | expected: type="bomb_planted" | got: ${JSON.stringify(lastPlantTypes)}`,
+        });
+        console.log(`  ✅ bomb_planted capturé : ${JSON.stringify(plantedEv.payload)}`);
+
+        await oracleKillTeam('T');
+        await oraclePost('/qa/defuse-bomb', {});
+
+        let lastDefuseTypes = [];
+        const defusedEv = await waitUntil(async () => {
+          const evs = await api('GET', `/api/matches/${matchId}/events?limit=500`);
+          const recent = Array.isArray(evs) ? evs.slice(baseIdx) : [];
+          lastDefuseTypes = recent.map((e) => e.type);
+          return recent.find((e) => e.type === 'bomb_defused') || null;
+        }, {
+          timeoutMs: 25000,
+          intervalMs: 400,
+          label: () => `événement bomb_defused | expected: type="bomb_defused" | got: ${JSON.stringify(lastDefuseTypes)}`,
+        });
+        console.log(`  ✅ bomb_defused capturé : ${JSON.stringify(defusedEv.payload)}`);
+      });
+
+      // =========================================================================
+      // SUITE 10 : Événements Grenades & Smokes (grenade_throw, grenade_land)
+      // =========================================================================
+      await runSuite('SUITE 10 : Événements Grenades & Smokes', async () => {
+        const beforeEvents = await api('GET', `/api/matches/${matchId}/events?limit=500`);
+        const baseIdx = Array.isArray(beforeEvents) ? beforeEvents.length : 0;
+
+        await waitUntil(async () => {
+          const s = await oracleGet('/qa/state');
+          return s.gameRules?.freezePeriod === false &&
+            s.players.some((p) => p.team === 'T' && p.alive) &&
+            s.players.some((p) => p.team === 'CT' && p.alive);
+        }, { timeoutMs: 20000, intervalMs: 400, label: 'bots CT/T prêts pour lancer grenades' });
+
+        await oraclePost('/qa/throw-grenades', {});
+        let lastNadeTypes = [];
+        const nadeEvs = await waitUntil(async () => {
+          const evs = await api('GET', `/api/matches/${matchId}/events?limit=500`);
+          const recent = Array.isArray(evs) ? evs.slice(baseIdx) : [];
+          lastNadeTypes = recent.map((e) => `${e.type}:${e.payload?.grenade || ''}`);
+          const throws = recent.filter((e) => e.type === 'grenade_throw');
+          return throws.length > 0 ? recent : null;
+        }, {
+          timeoutMs: 20000,
+          intervalMs: 400,
+          label: () => `événement grenade_throw | expected: grenade_throw | got: ${JSON.stringify(lastNadeTypes)}`,
+        });
+        const throws = nadeEvs.filter((e) => e.type === 'grenade_throw').map((e) => e.payload?.grenade);
+        const lands = nadeEvs.filter((e) => e.type === 'grenade_land').map((e) => e.payload?.grenade);
+        console.log(`  ✅ Grenades capturées : grenade_throw=[${throws.join(', ')}], grenade_land=[${lands.join(', ')}]`);
+      });
+
+      // =========================================================================
       // SUITE 8 : Fin de match (Game Over -> postgame) via VDF forgé 12-0 -> 13-0
       // =========================================================================
       await runSuite('SUITE 8 : Game Over -> postgame via VDF 12-0 -> 13-0', async () => {
-        await oracleExec('mp_restartgame 1');
-        await sleep(2000);
         const vdf12_0 = await api('POST', `/api/matches/${matchId}/manual-restore/backup`, {
           round: 13,
           homeSide: 'T',
@@ -559,7 +636,7 @@ async function main() {
         return lastKnifeSnap.phase === 'knife_choice';
       }, { timeoutMs: 20000, intervalMs: 400, label: () => `transition vers knife_choice (snap.phase=${lastKnifeSnap?.phase}, oracle=${JSON.stringify(lastKnifeOracle?.teams)})` });
       console.log('  ✅ Victoire CT au knife détectée -> transition automatique vers knife_choice !');
-    });
+    }, { resetCs2: false });
 
     const passed = results.filter((r) => r.ok);
     const failed = results.filter((r) => !r.ok);
