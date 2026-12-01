@@ -13,7 +13,7 @@ Ce fichier sert de point d'entrée universel pour tout agent d'intelligence arti
 2. **Backend NestJS** (`backend/`) : Cœur métier en Clean Architecture, machine à états, gestion des règles, API REST et serveur WebSocket (Socket.IO).
 3. **Redis** : Bus de messages temps réel (Pub/Sub) et cache d'état actif (snapshots de match).
 4. **PostgreSQL** : Source of Truth historique (Sourcing d'événements, tables `events_primary`, tournois, équipes, joueurs).
-5. **Frontend Next.js** (projet **GGCoreFront**, dépôt voisin `../GGCoreFront`, branche `feat/migration-gg-core`, lancé par `make web` ; décision du 2026-11-05, voir `docs/context/frontend.md`) : interfaces réactives pour administrateurs (console live), spectateurs (scoreboard) et joueurs. Il parle au backend par un proxy (`/api`, `/auth`, `/socket.io`, `/sandbox`). **En attendant la parité** (vérifiée par un tournoi complet joué avec lui), le front React + Vite (`frontend/`, servi par NestJS sur :8081) et les pages HTML du backend (`/view`, `/veto`, `/login`, `/sandbox`, stylées par `backend/public/css/`) restent en place : ne rien en retirer avant.
+5. **Frontend Next.js** (projet **GGCoreFront**, dépôt voisin `../GGCoreFront`, branche `master` (migration fusionnée le 2026-11-24), lancé par `make web` ; repris par le propriétaire de GG-Core avec l'accord de son auteur initial ; décision du 2026-11-05, voir `docs/context/frontend.md`) : interfaces réactives pour administrateurs (console live), spectateurs (scoreboard) et joueurs. Il parle au backend par un proxy (`/api`, `/auth`, `/socket.io`, `/sandbox`). Les pages HTML de repli du backend (`/view`, `/veto`, `/login`, `/sandbox`, stylées par `backend/public/css/`) restent en place.
 
 ---
 
@@ -111,10 +111,6 @@ npm test             # Suite Jest complète (dont Golden Master sur fixtures ré
 # Intégration PostgreSQL réelle (base à jour via `npx prisma db push`) - obligatoire si la persistance change
 DB_IT=1 npx jest --config jest.config.ts db.spec   # tous les *.db.spec.ts (ou : make test-db)
 
-# Frontend React + Vite (si frontend/ change, transitoire)
-cd frontend
-npm run build        # tsc --noEmit + vite build (ou `make front` sans Node installé)
-
 # Frontend Next.js (dépôt GGCoreFront, si l'API ou le front change)
 cd ../GGCoreFront
 npm run typecheck && npm run lint && npm run build   # ou : make web (build de l'image, la compilation Next vérifie les types)
@@ -140,3 +136,17 @@ make e2e-tournament
 Si un répertoire `memory-bank/` est présent localement sur le poste de travail :
 - L'agent doit le consulter au début de chaque session pour connaître le focus actuel (`activeContext.md`) et l'avancement (`progress.md`).
 - L'agent doit auto-mettre à jour ces fichiers à la fin de chaque étape significative.
+
+---
+
+## 🤝 8. Règles Contributeurs & Vibe Coding
+
+Tout agent IA travaillant pour un contributeur doit respecter strictement ces garde-fous :
+
+1. **Toujours travailler sur une branche dédiée** (`feat/<nom>` ou `fix/<nom>`), jamais directement sur `main`.
+2. **Zones protégées (ne pas modifier sans demande explicite du mainteneur `@DocR3D`)** :
+   - `.github/` (workflows CI, `CODEOWNERS`, templates)
+   - `backend/eslint.config.mjs`, `backend/jest.config.ts`, `backend/tsconfig.json`
+   - `test/fixtures/expected-outcomes.json` (ne jamais lancer `UPDATE_GOLDEN=1` pour "faire passer" un test en échec)
+3. **Interdiction de contourner les vérifications** : ne jamais ajouter `eslint-disable`, `@ts-ignore`, `@ts-expect-error` ou le type `any` pour masquer une erreur. Corriger la cause réelle.
+4. **Avant d'ouvrir une PR** : lancer `make check` (ou `npm run typecheck && npm run lint && npm test` dans `backend/`), puis remplir clairement le template de Pull Request en expliquant les changements en français simple.
