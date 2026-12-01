@@ -1,4 +1,10 @@
 // Super Golden Test CS2 avec plugin QA Oracle (comparaison Mémoire CS2 <-> Snapshot GG-Core).
+// Couvre :
+//   1. Match Live 3 rounds (CT / T / CT) avec synchronisation Oracle CS2 <-> GG-Core
+//   2. Pause technique & Unpause admin
+//   3. Validation in-game des PRs #43 & #45 (manual-restore/draft, manual-restore/backup, mp_backup_round_load)
+//   4. Cycle Knife Round (warmup_knife -> knife_live -> knife_choice)
+//
 // Codes de sortie :
 //   0  = succès
 //   77 = plugin Metamod / CounterStrikeSharp absent ou cassé (ex: après une MAJ Valve) -> allow_failure dans la CI
@@ -12,7 +18,7 @@ const SERVER_NAME = process.env.E2E_SERVER ?? 'srv-a';
 const AUTH_HEADERS = ADMIN_TOKEN ? { Authorization: `Bearer ${ADMIN_TOKEN}` } : {};
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function api(method, path, body) {
+async function reqRaw(method, path, body) {
   const res = await fetch(`${BACKEND_URL}${path}`, {
     method,
     headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...AUTH_HEADERS },
@@ -25,10 +31,15 @@ async function api(method, path, body) {
   } catch {
     json = text;
   }
-  if (res.status >= 300) {
-    throw new Error(`${method} ${path} -> ${res.status} ${JSON.stringify(json).slice(0, 300)}`);
+  return { status: res.status, json };
+}
+
+async function api(method, path, body) {
+  const r = await reqRaw(method, path, body);
+  if (r.status >= 300) {
+    throw new Error(`${method} ${path} -> ${r.status} ${JSON.stringify(r.json).slice(0, 300)}`);
   }
-  return json;
+  return r.json;
 }
 
 async function oracleGet(path) {
@@ -43,14 +54,23 @@ async function oracleGet(path) {
   }
 }
 
-async function oracleKillTeam(team) {
-  const res = await fetch(`${ORACLE_URL}/qa/kill-team`, {
+async function oraclePost(path, body) {
+  const res = await fetch(`${ORACLE_URL}${path}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ team }),
+    body: JSON.stringify(body),
   });
-  if (!res.ok) throw new Error(`Oracle kill-team "${team}" -> HTTP ${res.status}`);
-  return res.json();
+  const text = await res.text();
+  if (!res.ok) throw new Error(`Oracle POST ${path} -> HTTP ${res.status}: ${text}`);
+  return JSON.parse(text);
+}
+
+async function oracleKillTeam(team) {
+  return oraclePost('/qa/kill-team', { team });
+}
+
+async function oracleExec(command) {
+  return oraclePost('/qa/exec', { command });
 }
 
 async function waitUntil(fn, { timeoutMs = 20000, intervalMs = 500, label = 'condition' } = {}) {
@@ -75,6 +95,25 @@ async function checkOracleHealth() {
   } catch (err) {
     return { ok: false, reason: err instanceof Error ? err.message : String(err) };
   }
+}
+
+async function spawnBotsAndResetZero(matchId) {
+  await sleep(3000);
+  await oracleExec('mp_autoteambalance 0; mp_limitteams 0; mp_freezetime 2; mp_round_restart_delay 2; bot_join_after_player 0; bot_quota_mode normal; bot_quota 2');
+  await waitUntil(async () => {
+    const state = await oracleGet('/qa/state');
+    const hasCt = state.players.some((p) => p.team === 'CT');
+    const hasT = state.players.some((p) => p.team === 'T');
+    return hasCt && hasT;
+  }, { timeoutMs: 12000, intervalMs: 400, label: 'présence des bots CT et T' });
+
+  await oracleExec('mp_restartgame 1');
+  await sleep(1800);
+  await waitUntil(async () => {
+    const state = await oracleGet('/qa/state');
+    const snap = await api('GET', `/api/matches/${matchId}/snapshot`);
+    return state.teams.ct.score === 0 && state.teams.t.score === 0 && snap.score.ct === 0 && snap.score.t === 0;
+  }, { timeoutMs: 12000, intervalMs: 400, label: 'remise à 0-0 après spawn des bots' });
 }
 
 async function main() {
@@ -111,11 +150,7 @@ async function main() {
     });
     tournamentId = t.id;
 
-    const teams = await api('POST', '/api/tournament/teams', { names: ['QA Alpha', 'QA Bravo'] });
-    await api('PUT', `/api/tournament/tournaments/${t.id}/veto`, {
-      mapPool: ['de_ancient', 'de_anubis', 'de_dust2', 'de_inferno', 'de_mirage', 'de_nuke', 'de_train'],
-      sideMode: 'pick',
-    });
+    const teams = await api('POST', '/api/tournament/teams', { names: ['QA Alpha', 'QA Bravo', 'QA Charlie'] });
     const stage = await api('POST', `/api/tournament/tournaments/${t.id}/stages`, {
       name: 'QA Poule',
       type: 'ROUND_ROBIN',
@@ -127,7 +162,7 @@ async function main() {
     });
 
     const ov = await api('GET', `/api/tournament/tournaments/${t.id}/overview`);
-    const match = ov.stages[0].groups[0].matches[0];
+    const matches = ov.stages[0].groups[0].matches;
 
     const servers = await api('GET', '/api/tournament/servers');
     if (!servers.some((s) => s.name === SERVER_NAME)) {
@@ -136,103 +171,180 @@ async function main() {
     await api('POST', `/api/tournament/servers/${SERVER_NAME}/enable`);
     await api('POST', `/api/tournament/servers/${SERVER_NAME}/release`);
 
-    const launched = await api('POST', `/api/tournament/matches/${match.id}/games/1/launch`, {
+    // =========================================================================
+    // SUITE 1 : Match Live 3 rounds + Oracle Mémoire CS2 <-> Snapshot GG-Core
+    // =========================================================================
+    console.log('\n━━━ SUITE 1 : Match Live 3 rounds (CT / T / CT) ━━━');
+    const launched = await api('POST', `/api/tournament/matches/${matches[0].id}/games/1/launch`, {
       server: SERVER_NAME,
       mapName: 'de_inferno',
       settings: { knifeEnabled: false },
     });
     const matchId = launched.engineMatchId;
-    console.log(`✅ Match lancé : engineMatchId=${matchId} (map=${launched.mapName})`);
+    console.log(`✅ Match 1 lancé : engineMatchId=${matchId}`);
 
-    // Forcer le passage en live_main côté GG-Core (envoie live.cfg + mp_restartgame 1)
-    console.log('⚡ 4. Passage en live_main (force-start)...');
     await api('POST', `/api/matches/${matchId}/force-start`);
-
     await waitUntil(async () => {
       const state = await oracleGet('/qa/state');
       const snap = await api('GET', `/api/matches/${matchId}/snapshot`);
       return state.gameRules && state.gameRules.warmupPeriod === false && snap.phase === 'live_main';
-    }, { timeoutMs: 25000, intervalMs: 500, label: 'fin du warmup côté CS2 et phase live_main côté GG-Core' });
-    console.log('✅ Serveur CS2 et GG-Core synchronisés en live_main !');
+    }, { timeoutMs: 25000, intervalMs: 500, label: 'fin du warmup et phase live_main' });
 
-    // Attendre que la file RCON de live.cfg (qui met bot_quota 0 / bot_kick) ait fini,
-    // puis configurer bot_quota 2 pour maintenir 1 CT + 1 T même après mp_restartgame 1
-    await sleep(3000);
-    await fetch(`${ORACLE_URL}/qa/exec`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ command: 'mp_autoteambalance 0; mp_limitteams 0; mp_freezetime 2; mp_round_restart_delay 2; bot_join_after_player 0; bot_quota_mode normal; bot_quota 2' }),
-    });
-    await waitUntil(async () => {
-      const state = await oracleGet('/qa/state');
-      const hasCt = state.players.some((p) => p.team === 'CT');
-      const hasT = state.players.some((p) => p.team === 'T');
-      return hasCt && hasT;
-    }, { timeoutMs: 10000, intervalMs: 400, label: 'présence des bots CT et T' });
-    await fetch(`${ORACLE_URL}/qa/exec`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ command: 'mp_restartgame 1' }),
-    });
-    await sleep(1800);
-    await waitUntil(async () => {
-      const state = await oracleGet('/qa/state');
-      const snap = await api('GET', `/api/matches/${matchId}/snapshot`);
-      return state.teams.ct.score === 0 && state.teams.t.score === 0 && snap.score.ct === 0 && snap.score.t === 0;
-    }, { timeoutMs: 10000, intervalMs: 400, label: 'remise à 0-0 après spawn des bots' });
-    console.log('✅ Bots CT et T prêts dans la partie (score 0-0).');
+    await spawnBotsAndResetZero(matchId);
+    console.log('✅ Bots CT et T prêts (score 0-0).');
 
-    // Scénario de 3 rounds déterministes : CT gagne, T gagne, CT gagne
     const expectedWinners = ['CT', 'T', 'CT'];
     for (let i = 0; i < expectedWinners.length; i++) {
       const winner = expectedWinners[i];
       const loserTeam = winner === 'CT' ? 'T' : 'CT';
 
-      // Attendre la fin du freeze time ET qu'il y ait un bot vivant dans l'équipe perdante
       let lastState = null;
       await waitUntil(async () => {
         const s = await oracleGet('/qa/state');
         lastState = s;
         return s.gameRules && s.gameRules.freezePeriod === false &&
           s.players.some((p) => p.team === loserTeam && p.alive);
-      }, { timeoutMs: 25000, intervalMs: 400, label: () => `fin de freeze time et bot ${loserTeam} vivant (round ${i + 1}) - lastState=${JSON.stringify(lastState)}` });
+      }, { timeoutMs: 25000, intervalMs: 400, label: () => `bot ${loserTeam} vivant (round ${i + 1}) - lastState=${JSON.stringify(lastState)}` });
 
       const before = await oracleGet('/qa/state');
       const roundsBefore = before.gameRules.totalRoundsPlayed;
 
-      console.log(`\n🎮 Round ${i + 1} : victoire simulée pour ${winner} (kill-team ${loserTeam})...`);
       const killRes = await oracleKillTeam(loserTeam);
-      console.log(`  ℹ️  kill-team ${loserTeam} -> killed=${killRes.killed}`);
-      if (!killRes.killed) {
-        throw new Error(`Aucun bot vivant trouvé dans l'équipe ${loserTeam} au round ${i + 1}`);
-      }
+      if (!killRes.killed) throw new Error(`Aucun bot vivant dans ${loserTeam} au round ${i + 1}`);
 
       const afterOracle = await waitUntil(async () => {
         const s = await oracleGet('/qa/state');
         return s.gameRules && s.gameRules.totalRoundsPlayed > roundsBefore ? s : null;
-      }, { timeoutMs: 15000, intervalMs: 400, label: `incrément totalRoundsPlayed côté CS2 (round ${i + 1})` });
+      }, { timeoutMs: 15000, intervalMs: 400, label: `incrément totalRoundsPlayed (round ${i + 1})` });
 
-      // Comparaison stricte Mémoire CS2 (Oracle) <-> Snapshot GG-Core (Redis/HTTP)
       const matchedSnap = await waitUntil(async () => {
         const snap = await api('GET', `/api/matches/${matchId}/snapshot`);
-        if (
-          snap.score?.ct === afterOracle.teams.ct.score &&
-          snap.score?.t === afterOracle.teams.t.score
-        ) {
+        if (snap.score?.ct === afterOracle.teams.ct.score && snap.score?.t === afterOracle.teams.t.score) {
           return snap;
         }
         return null;
-      }, { timeoutMs: 8000, intervalMs: 400, label: `synchronisation score GG-Core (${afterOracle.teams.ct.score}-${afterOracle.teams.t.score})` });
+      }, { timeoutMs: 8000, intervalMs: 400, label: `sync GG-Core [${afterOracle.teams.ct.score}-${afterOracle.teams.t.score}]` });
 
-      console.log(
-        `  ✅ Accord parfait Round ${i + 1} : CS2 Oracle [${afterOracle.teams.ct.score}-${afterOracle.teams.t.score}] == GG-Core [${matchedSnap.score.ct}-${matchedSnap.score.t}]`
-      );
-
-      // Laisser passer mp_round_restart_delay (2s) pour ne pas tuer pendant la célébration de fin de round
+      console.log(`  ✅ Round ${i + 1} (${winner}) : CS2 [${afterOracle.teams.ct.score}-${afterOracle.teams.t.score}] == GG-Core [${matchedSnap.score.ct}-${matchedSnap.score.t}]`);
       await sleep(2500);
     }
 
-    console.log('\n🎉 Super Golden Test CS2 QA réussi : aucune perte d\'événement entre CS2, Go Agent, Redis et NestJS !');
+    // =========================================================================
+    // SUITE 2 : Pause technique & Unpause admin
+    // =========================================================================
+    console.log('\n━━━ SUITE 2 : Pause technique & Unpause ━━━');
+    await api('POST', `/api/matches/${matchId}/pause`);
+    const pausedSnap = await waitUntil(async () => {
+      const snap = await api('GET', `/api/matches/${matchId}/snapshot`);
+      return snap.pause?.state && snap.pause.state !== 'none' ? snap : null;
+    }, { timeoutMs: 8000, intervalMs: 300, label: 'pause active dans GG-Core' });
+    console.log(`  ✅ Pause activée : state=${pausedSnap.pause.state}`);
+
+    await api('POST', `/api/matches/${matchId}/unpause`);
+    await waitUntil(async () => {
+      const snap = await api('GET', `/api/matches/${matchId}/snapshot`);
+      return !snap.pause?.state || snap.pause.state === 'none';
+    }, { timeoutMs: 8000, intervalMs: 300, label: 'fin de pause dans GG-Core' });
+    console.log('  ✅ Match repris avec succès.');
+
+    // =========================================================================
+    // SUITE 3 : Validation In-Game Manual Restore Draft + Backup VDF (#43/#45)
+    // =========================================================================
+    console.log('\n━━━ SUITE 3 : Manual Restore Draft & Backup VDF In-Game (#43 / #45) ━━━');
+    const draftProbe = await reqRaw('GET', `/api/matches/${matchId}/manual-restore/draft?round=2`);
+    if (draftProbe.status === 404) {
+      console.log('  ℹ️  Routes /manual-restore/* absentes sur cette branche (test ignoré).');
+    } else if (draftProbe.status >= 300) {
+      throw new Error(`GET manual-restore/draft -> ${draftProbe.status} ${JSON.stringify(draftProbe.json)}`);
+    } else {
+      const draft = draftProbe.json;
+      if (!draft.state || draft.state.round !== 2 || draft.state.map !== 'de_inferno') {
+        throw new Error(`Draft invalide reçu : ${JSON.stringify(draft).slice(0, 300)}`);
+      }
+      console.log(`  ✅ Draft round 2 généré depuis la mémoire GG-Core (map=${draft.state.map}, next=${draft.next})`);
+
+      // Forger un état précis pour le round 3 (score 1-1 -> 2 rounds joués) et vérifier que CS2 le charge !
+      const forgedState = {
+        round: 3,
+        homeSide: 'CT',
+        score: { home: 1, away: 1 },
+        halves: [],
+        lossStreak: { home: 1, away: 1 },
+        map: 'de_inferno',
+        players: [
+          {
+            steamId: '76561198000000001',
+            side: 'CT',
+            money: 8500,
+            armour: 100,
+            helmet: true,
+            kit: true,
+            items: ['weapon_m4a1', 'weapon_usp_silencer', 'weapon_knife'],
+          },
+          {
+            steamId: '76561198000000002',
+            side: 'T',
+            money: 4200,
+            armour: 100,
+            helmet: false,
+            kit: false,
+            items: ['weapon_ak47', 'weapon_glock', 'weapon_knife'],
+          },
+        ],
+      };
+
+      const backup = await api('POST', `/api/matches/${matchId}/manual-restore/backup`, forgedState);
+      if (!backup.fileName || !backup.content || !backup.rconCommand) {
+        throw new Error(`Réponse manual-restore/backup incomplète : ${JSON.stringify(backup)}`);
+      }
+      console.log(`  ✅ Fichier VDF forgé : ${backup.fileName} (${backup.content.length} octets)`);
+
+      await oraclePost('/qa/write-backup', { fileName: backup.fileName, content: backup.content });
+      await oracleExec(backup.rconCommand);
+
+      const restoredState = await waitUntil(async () => {
+        const s = await oracleGet('/qa/state');
+        return s.teams.ct.score === 1 && s.teams.t.score === 1 && s.gameRules?.totalRoundsPlayed === 2 ? s : null;
+      }, { timeoutMs: 12000, intervalMs: 400, label: 'chargement effectif du VDF 1-1 dans CS2' });
+
+      console.log(`  ✅ CS2 a chargé le backup VDF forgé : score=${restoredState.teams.ct.score}-${restoredState.teams.t.score}, rounds=${restoredState.gameRules.totalRoundsPlayed}`);
+      await oracleExec('mp_unpause_match');
+    }
+
+    // =========================================================================
+    // SUITE 4 : Cycle Knife Round -> knife_choice
+    // =========================================================================
+    console.log('\n━━━ SUITE 4 : Cycle Knife Round (knife_live -> knife_choice) ━━━');
+    await api('POST', `/api/tournament/servers/${SERVER_NAME}/release`);
+    const knifeLaunch = await api('POST', `/api/tournament/matches/${matches[1].id}/games/1/launch`, {
+      server: SERVER_NAME,
+      mapName: 'de_inferno',
+      settings: { knifeEnabled: true },
+    });
+    const knifeMatchId = knifeLaunch.engineMatchId;
+
+    await api('POST', `/api/matches/${knifeMatchId}/force-start`);
+    await waitUntil(async () => {
+      const snap = await api('GET', `/api/matches/${knifeMatchId}/snapshot`);
+      return snap.phase === 'knife_live';
+    }, { timeoutMs: 15000, intervalMs: 400, label: 'phase knife_live' });
+    console.log('  ✅ Phase knife_live active.');
+
+    await sleep(3000);
+    await oracleExec('mp_autoteambalance 0; mp_limitteams 0; mp_freezetime 1; bot_join_after_player 0; bot_quota_mode normal; bot_quota 2');
+    await waitUntil(async () => {
+      const s = await oracleGet('/qa/state');
+      return s.gameRules?.freezePeriod === false && s.players.some((p) => p.team === 'T' && p.alive);
+    }, { timeoutMs: 20000, intervalMs: 400, label: 'bot T vivant en knife_live' });
+
+    await oracleKillTeam('T');
+    await waitUntil(async () => {
+      const snap = await api('GET', `/api/matches/${knifeMatchId}/snapshot`);
+      return snap.phase === 'knife_choice';
+    }, { timeoutMs: 15000, intervalMs: 400, label: 'transition automatique vers knife_choice' });
+    console.log('  ✅ Victoire CT au knife détectée -> transition automatique vers knife_choice !');
+
+    console.log('\n🎉 TOUTES LES SUITES QA IN-GAME ONT RÉUSSI !');
   } finally {
     console.log('\n🧹 Nettoyage QA...');
     await api('POST', `/api/tournament/servers/${SERVER_NAME}/release`).catch(() => {});

@@ -102,6 +102,34 @@ public class QaOraclePlugin : BasePlugin
                 return;
             }
 
+            if (method == "POST" && path == "/qa/write-backup")
+            {
+                using var reader = new StreamReader(ctx.Request.InputStream, Encoding.UTF8);
+                var body = await reader.ReadToEndAsync();
+                using var doc = JsonDocument.Parse(body);
+                var fileName = doc.RootElement.GetProperty("fileName").GetString() ?? "";
+                var content = doc.RootElement.GetProperty("content").GetString() ?? "";
+
+                var safeName = Path.GetFileName(fileName);
+                if (string.IsNullOrWhiteSpace(safeName) || safeName != fileName || !safeName.EndsWith(".txt"))
+                {
+                    await WriteJsonAsync(ctx.Response, 400, "{\"ok\":false,\"error\":\"invalid fileName\"}");
+                    return;
+                }
+
+                var fullPath = await RunOnMainThreadAsync(() =>
+                {
+                    var csgoDir = Path.Combine(Server.GameDirectory, "csgo");
+                    Directory.CreateDirectory(csgoDir);
+                    var target = Path.Combine(csgoDir, safeName);
+                    File.WriteAllText(target, content, Encoding.UTF8);
+                    return target;
+                });
+
+                await WriteJsonAsync(ctx.Response, 200, JsonSerializer.Serialize(new { ok = true, path = fullPath }));
+                return;
+            }
+
             if (method == "POST" && path == "/qa/kill-team")
             {
                 using var reader = new StreamReader(ctx.Request.InputStream, Encoding.UTF8);
