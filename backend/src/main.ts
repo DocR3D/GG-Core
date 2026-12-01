@@ -3,10 +3,9 @@ import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 import * as bodyParser from 'body-parser';
 import { json, urlencoded, static as serveStatic } from 'express';
-import type { Express, NextFunction, Request, Response } from 'express';
+import type { NextFunction, Request, Response } from 'express';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import * as path from 'path';
-import * as fs from 'fs';
 import { AuthMiddleware } from './adapters/http/auth/auth.middleware';
 import { parseTrustProxy } from './trust-proxy';
 import { installAuthBodyParsers } from './adapters/http/auth/auth-body-parsers';
@@ -52,8 +51,6 @@ async function bootstrap() {
   const access = app.get(AuthMiddleware);
   app.use((req: Request, res: Response, next: NextFunction) => access.use(req, res, next));
 
-  serveFront(app.getHttpAdapter().getInstance());
-
   // 3) Prefix global /api en excluant /cs2/logs et /sandbox (shared with the OpenAPI export)
   applyGlobalPrefix(app);
 
@@ -71,29 +68,6 @@ async function bootstrap() {
     .split(',').map((o) => o.trim()).filter(Boolean);
   app.enableCors({ origin: corsOrigins, credentials: true });
   await app.listen(8081);
-}
-/** Paths answered by the server itself; every other GET of a page goes to the React front. */
-const SERVER_PATHS = /^\/(api|auth|login|view|veto|sandbox|assets|cs2|socket\.io|static)(\/|$)/;
-
-/**
- * The React front (frontend/, built by Vite) served from this server: same origin as the API, so the session
- * cookie and Socket.IO work without CORS. Its files are under /static (hashed names, cached for good); any other
- * page address gets index.html, React Router shows the right screen. FRONT_DIST = the built folder (Docker:
- * /front); no build → no front, the server pages still work.
- */
-function serveFront(express: Express) {
-  const dist = process.env.FRONT_DIST || path.join(process.cwd(), '../frontend/dist');
-  const index = path.join(dist, 'index.html');
-  if (!fs.existsSync(index)) {
-    console.warn(`[front] ${index} not found: React front not served (make front)`);
-    return;
-  }
-  express.use('/static', serveStatic(path.join(dist, 'static'), { index: false, maxAge: '1y', immutable: true }));
-  express.use((req: Request, res: Response, next: NextFunction) => {
-    if (req.method !== 'GET' || SERVER_PATHS.test(req.path) || !req.accepts('html')) return next();
-    res.setHeader('Cache-Control', 'no-cache'); // a new build shows up on the next load
-    res.sendFile(index);
-  });
 }
 
 bootstrap().catch((e) => {
