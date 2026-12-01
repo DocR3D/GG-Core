@@ -20,7 +20,7 @@ S            ?=
 SKIP_PLUGIN_TESTS ?= false
 
 .DEFAULT_GOAL := help
-.PHONY: help doctor admin _core front web up up-cs2 up-cs2-qa down-cs2-qa install-qa-addons down restart ps logs status server servers sandbox replay fixtures check test test-backend test-db test-go test-cs2-qa e2e-tournament tournament veto-demo veto-bot shell-backend psql redis-cli reset
+.PHONY: help doctor admin _core web up up-cs2 up-cs2-qa down-cs2-qa install-qa-addons down restart ps logs status server servers sandbox replay fixtures check test test-backend test-db test-go test-cs2-qa e2e-tournament tournament veto-demo veto-bot shell-backend psql redis-cli reset
 
 help: ## Affiche cette aide
 	@echo "GG-Core - commandes disponibles :"
@@ -70,23 +70,12 @@ install-qa-addons: ## Télécharge Metamod + CounterStrikeSharp et compile le pl
 down-cs2-qa: ## Arrête et supprime les conteneurs QA (conserve les volumes dont cs2data)
 	@$(COMPOSE_QA) --profile cs2-qa down
 
-_core: frontend/dist/index.html
+_core:
 	@$(COMPOSE) up -d --build --wait redis postgres manager
 	@# node_modules du backend = volume anonyme : le renouveler depuis l'image (sinon un vieux volume masque les deps à jour)
 	@$(COMPOSE) up -d --build --no-deps --renew-anon-volumes --wait backend
 
-# Front React (frontend/): compiled in a Node container (nothing to install), into frontend/dist that the backend
-# serves. Rebuilt by make up only when a source changed; node_modules kept in a Docker volume (Linux binaries).
-FRONT_SRC := $(shell find frontend/src frontend/index.html frontend/package.json frontend/package-lock.json frontend/vite.config.ts frontend/tsconfig.json -type f 2>/dev/null)
-
-front: ## Compile le front React (frontend/ → frontend/dist, servi par le backend sur :8081)
-	@docker run --rm -v "$(CURDIR)/frontend:/app" -v ggcore-front-modules:/app/node_modules -w /app node:26-alpine \
-	  sh -c "npm ci --no-audit --no-fund --loglevel=error && npm run build"
-
-frontend/dist/index.html: $(FRONT_SRC)
-	@$(MAKE) --no-print-directory front
-
-web: ## Construit et lance le front Next.js (dépôt GGCoreFront voisin, ou FRONT_DIR=...) sur :3000, à côté du front React
+web: ## Construit et lance le front Next.js (dépôt GGCoreFront voisin, ou FRONT_DIR=...) sur :3000
 	@test -f "$(or $(FRONT_DIR),../GGCoreFront)/package.json" || { echo "❌ Dépôt GGCoreFront introuvable ($(or $(FRONT_DIR),../GGCoreFront)) : FRONT_DIR=<chemin> make web"; exit 1; }
 	@$(MAKE) --no-print-directory _core
 	@$(COMPOSE) --profile front up -d --build --wait front
