@@ -388,7 +388,7 @@ async function main() {
           const s = await oracleGet('/qa/state');
           return s.teams.ct.score === 11 && s.teams.t.score === 0 && s.gameRules?.totalRoundsPlayed === 11;
         }, { timeoutMs: 12000, intervalMs: 400, label: 'VDF 11-0 chargé dans CS2' });
-        await oracleExec('mp_unpause_match; mp_freezetime 1; mp_round_restart_delay 1');
+        await oracleExec('mp_halftime_duration 1; mp_unpause_match; mp_freezetime 1; mp_round_restart_delay 1');
 
         await waitUntil(async () => {
           const s = await oracleGet('/qa/state');
@@ -401,13 +401,18 @@ async function main() {
           return snap.halftimePlayed || snap.phase === 'half_time' || snap.sides?.home === 'T' ? snap : null;
         }, { timeoutMs: 15000, intervalMs: 400, label: 'passage mi-temps / inversion sides côté GG-Core' });
         console.log(`  ✅ Mi-temps détectée : phase=${htSnap.phase}, halftimePlayed=${htSnap.halftimePlayed}, homeSide=${htSnap.sides?.home}`);
-        await sleep(2500);
+        await waitUntil(async () => {
+          const s = await oracleGet('/qa/state');
+          return s.gameRules?.freezePeriod === false && s.players.some((p) => p.alive);
+        }, { timeoutMs: 15000, intervalMs: 400, label: 'fin de l’intermission mi-temps CS2' });
       });
 
       // =========================================================================
       // SUITE 7 : Overtime (MR3) via VDF forgé 12-12 -> 13-12
       // =========================================================================
       await runSuite('SUITE 7 : Overtime (MR3) via VDF 12-12 -> 13-12', async () => {
+        await oracleExec('mp_restartgame 1');
+        await sleep(2000);
         const vdf12_12 = await api('POST', `/api/matches/${matchId}/manual-restore/backup`, {
           round: 25,
           homeSide: 'T',
@@ -426,7 +431,6 @@ async function main() {
           return s.teams.ct.score === 12 && s.teams.t.score === 12 && s.gameRules?.totalRoundsPlayed === 24;
         }, { timeoutMs: 12000, intervalMs: 400, label: 'VDF 12-12 chargé dans CS2' });
         await oracleExec('mp_overtime_enable 1; mp_overtime_maxrounds 6; mp_unpause_match; mp_freezetime 1; mp_round_restart_delay 1');
-        await oraclePost('/qa/respawn-bots', {});
 
         let lastOtState = null;
         await waitUntil(async () => {
@@ -455,6 +459,8 @@ async function main() {
       // SUITE 8 : Fin de match (Game Over -> postgame) via VDF forgé 12-0 -> 13-0
       // =========================================================================
       await runSuite('SUITE 8 : Game Over -> postgame via VDF 12-0 -> 13-0', async () => {
+        await oracleExec('mp_restartgame 1');
+        await sleep(2000);
         const vdf12_0 = await api('POST', `/api/matches/${matchId}/manual-restore/backup`, {
           round: 13,
           homeSide: 'T',
@@ -477,7 +483,6 @@ async function main() {
           label: () => `VDF 12-0 chargé dans CS2 | expected: totalRoundsPlayed=12 | got: rounds=${last12_0?.gameRules?.totalRoundsPlayed}, teams=${JSON.stringify(last12_0?.teams)}`,
         });
         await oracleExec('mp_unpause_match; mp_freezetime 1; mp_round_restart_delay 1');
-        await oraclePost('/qa/respawn-bots', {});
 
         let lastCtAlive = null;
         await waitUntil(async () => {
