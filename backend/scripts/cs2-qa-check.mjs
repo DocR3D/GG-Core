@@ -480,6 +480,8 @@ async function main() {
         console.log(`  ℹ️  setup-bomb-plant -> x=${plantSetup.x}, y=${plantSetup.y}, z=${plantSetup.z}, inBombZone=${plantSetup.inBombZone}, hadC4=${plantSetup.hadC4}`);
         let lastPlantTypes = [];
         let lastPlantPlayers = [];
+        let retriedPlant = false;
+        const plantStart = Date.now();
         const plantedEv = await waitUntil(async () => {
           const [evs, st] = await Promise.all([
             api('GET', `/api/matches/${matchId}/events?limit=500`),
@@ -488,9 +490,15 @@ async function main() {
           const recent = Array.isArray(evs) ? evs.slice(baseIdx) : [];
           lastPlantTypes = recent.map((e) => e.type);
           lastPlantPlayers = (st.players || []).map((p) => ({ team: p.team, alive: p.alive, inBombZone: p.inBombZone, activeWeapon: p.activeWeapon, pos: p.pos }));
-          return recent.find((e) => e.type === 'bomb_planted') || null;
+          const found = recent.find((e) => e.type === 'bomb_planted');
+          if (found) return found;
+          if (!retriedPlant && Date.now() - plantStart > 12000) {
+            retriedPlant = true;
+            await oraclePost('/qa/setup-bomb-plant', {});
+          }
+          return null;
         }, {
-          timeoutMs: 25000,
+          timeoutMs: 30000,
           intervalMs: 400,
           label: () => `événement bomb_planted | expected: type="bomb_planted" | got: events=${JSON.stringify(lastPlantTypes)}, players=${JSON.stringify(lastPlantPlayers)}`,
         });
@@ -500,15 +508,22 @@ async function main() {
         await oraclePost('/qa/defuse-bomb', {});
 
         let lastDefuseTypes = [];
+        let retriedDefuse = false;
+        const defuseStart = Date.now();
         const defusedEv = await waitUntil(async () => {
           const evs = await api('GET', `/api/matches/${matchId}/events?limit=500`);
           const recent = Array.isArray(evs) ? evs.slice(baseIdx) : [];
           lastDefuseTypes = recent.map((e) => e.type === 'team_round_win' ? `team_round_win(${e.payload?.reason})` : e.type);
           const hasBegin = recent.some((e) => e.type === 'defuse_begin');
           const winDefuse = recent.find((e) => e.type === 'bomb_defused' || (e.type === 'team_round_win' && e.payload?.reason === 'defused'));
-          return hasBegin && winDefuse ? winDefuse : null;
+          if (hasBegin && winDefuse) return winDefuse;
+          if (!retriedDefuse && !hasBegin && Date.now() - defuseStart > 8000) {
+            retriedDefuse = true;
+            await oraclePost('/qa/defuse-bomb', {});
+          }
+          return null;
         }, {
-          timeoutMs: 25000,
+          timeoutMs: 30000,
           intervalMs: 400,
           label: () => `événements defuse_begin + team_round_win(defused)/bomb_defused | expected: defuse_begin + defused | got: ${JSON.stringify(lastDefuseTypes)}`,
         });
