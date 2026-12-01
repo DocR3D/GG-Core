@@ -215,7 +215,6 @@ public class QaOraclePlugin : BasePlugin
                     if (ct?.PlayerPawn.Value != null)
                     {
                         ct.RemoveWeapons();
-                        ct.PlayerPawn.Value.Teleport(new Vector(-1600f, 500f, -64f), new QAngle(0, 0, 0), Vector.Zero);
                         ct.PlayerPawn.Value.MoveType = MoveType_t.MOVETYPE_NONE;
                         Utilities.SetStateChanged(ct.PlayerPawn.Value, "CBaseEntity", "m_MoveType");
                     }
@@ -249,7 +248,7 @@ public class QaOraclePlugin : BasePlugin
                     Utilities.SetStateChanged(ct.PlayerPawn.Value, "CBaseEntity", "m_MoveType");
                     ct.GiveNamedItem("weapon_knife");
                     ct.GiveNamedItem("item_defuser");
-                    ct.PlayerPawn.Value.Teleport(new Vector(c4Pos.X, c4Pos.Y, c4Pos.Z + 8f), new QAngle(45, 0, 0), Vector.Zero);
+                    ct.PlayerPawn.Value.Teleport(new Vector(c4Pos.X, c4Pos.Y, c4Pos.Z + 16f), new QAngle(45, 0, 0), Vector.Zero);
                     Server.ExecuteCommand("bot_knives_only 0; bot_dont_shoot 0; bot_defer_to_human_goals 0; bot_stop 0");
 
                     return new { ok = true, error = (string?)null };
