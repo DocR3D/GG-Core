@@ -400,6 +400,8 @@ public class QaOraclePlugin : BasePlugin
             .Select(p =>
             {
                 var stats = p.ActionTrackingServices?.MatchStats;
+                var pawn = p.PlayerPawn.Value;
+                var pos = pawn?.AbsOrigin;
                 return new
                 {
                     name = p.PlayerName,
@@ -410,6 +412,9 @@ public class QaOraclePlugin : BasePlugin
                          : p.TeamNum == (int)CsTeam.Terrorist ? "T"
                          : "SPEC",
                     alive = p.PawnIsAlive,
+                    inBombZone = pawn?.InBombZone ?? false,
+                    activeWeapon = pawn?.WeaponServices?.ActiveWeapon.Value?.DesignerName ?? "",
+                    pos = pos == null ? null : new { x = Math.Round(pos.X), y = Math.Round(pos.Y), z = Math.Round(pos.Z) },
                     cash = p.InGameMoneyServices?.Account ?? 0,
                     kills = stats?.Kills ?? 0,
                     deaths = stats?.Deaths ?? 0,

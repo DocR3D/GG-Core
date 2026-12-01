@@ -474,15 +474,20 @@ async function main() {
         const plantSetup = await oraclePost('/qa/setup-bomb-plant', {});
         console.log(`  ℹ️  setup-bomb-plant -> x=${plantSetup.x}, y=${plantSetup.y}, z=${plantSetup.z}, inBombZone=${plantSetup.inBombZone}, hadC4=${plantSetup.hadC4}`);
         let lastPlantTypes = [];
+        let lastPlantPlayers = [];
         const plantedEv = await waitUntil(async () => {
-          const evs = await api('GET', `/api/matches/${matchId}/events?limit=500`);
+          const [evs, st] = await Promise.all([
+            api('GET', `/api/matches/${matchId}/events?limit=500`),
+            oracleGet('/qa/state'),
+          ]);
           const recent = Array.isArray(evs) ? evs.slice(baseIdx) : [];
           lastPlantTypes = recent.map((e) => e.type);
+          lastPlantPlayers = (st.players || []).map((p) => ({ team: p.team, alive: p.alive, inBombZone: p.inBombZone, activeWeapon: p.activeWeapon, pos: p.pos }));
           return recent.find((e) => e.type === 'bomb_planted') || null;
         }, {
           timeoutMs: 25000,
           intervalMs: 400,
-          label: () => `événement bomb_planted | expected: type="bomb_planted" | got: ${JSON.stringify(lastPlantTypes)}`,
+          label: () => `événement bomb_planted | expected: type="bomb_planted" | got: events=${JSON.stringify(lastPlantTypes)}, players=${JSON.stringify(lastPlantPlayers)}`,
         });
         console.log(`  ✅ bomb_planted capturé : ${JSON.stringify(plantedEv.payload)}`);
 
@@ -539,7 +544,22 @@ async function main() {
       // SUITE 8 : Fin de match (Game Over -> postgame) via VDF forgé 12-0 -> 13-0
       // =========================================================================
       await runSuite('SUITE 8 : Game Over -> postgame via VDF 12-0 -> 13-0', async () => {
-        const vdf12_0 = await api('POST', `/api/matches/${matchId}/manual-restore/backup`, {
+        await api('POST', `/api/tournament/servers/${SERVER_NAME}/release`);
+        const endLaunch = await api('POST', `/api/tournament/matches/${matches[2].id}/games/1/launch`, {
+          server: SERVER_NAME,
+          mapName: 'de_inferno',
+          settings: { knifeEnabled: false },
+        });
+        const endMatchId = endLaunch.engineMatchId;
+        await api('POST', `/api/matches/${endMatchId}/force-start`);
+        await waitUntil(async () => {
+          const state = await oracleGet('/qa/state');
+          const snap = await api('GET', `/api/matches/${endMatchId}/snapshot`);
+          return state.gameRules?.warmupPeriod === false && snap.phase === 'live_main';
+        }, { timeoutMs: 25000, intervalMs: 500, label: 'fin warmup match 3 (Suite 8)' });
+        await spawnBotsAndResetZero(endMatchId);
+
+        const vdf12_0 = await api('POST', `/api/matches/${endMatchId}/manual-restore/backup`, {
           round: 13,
           homeSide: 'T',
           home: { score: 12, lossStreak: 0 },
@@ -578,8 +598,8 @@ async function main() {
         let lastReviewProbe = null;
         const reviewRes = await waitUntil(async () => {
           const [r, snap, oracle] = await Promise.all([
-            api('GET', `/api/matches/${matchId}/review`),
-            api('GET', `/api/matches/${matchId}/snapshot`),
+            api('GET', `/api/matches/${endMatchId}/review`),
+            api('GET', `/api/matches/${endMatchId}/snapshot`),
             oracleGet('/qa/state'),
           ]);
           lastReviewProbe = { review: r.review, snapPhase: snap.phase, snapScore: snap.score, oracleRounds: oracle.gameRules?.totalRoundsPlayed, oracleTeams: oracle.teams, oracleGamePhase: oracle.gameRules?.gamePhase };
@@ -591,13 +611,13 @@ async function main() {
         });
         console.log(`  ✅ Review détectée : reason=${reviewRes.reason}, server=${reviewRes.serverScore.ct}-${reviewRes.serverScore.t}, gg=${reviewRes.ggScore.ct}-${reviewRes.ggScore.t}`);
 
-        await api('POST', `/api/matches/${matchId}/review/accept-server`);
+        await api('POST', `/api/matches/${endMatchId}/review/accept-server`);
         const postSnap = await waitUntil(async () => {
-          const snap = await api('GET', `/api/matches/${matchId}/snapshot`);
+          const snap = await api('GET', `/api/matches/${endMatchId}/snapshot`);
           return snap.phase === 'postgame' ? snap : null;
         }, { timeoutMs: 10000, intervalMs: 300, label: 'passage en postgame après accept-server' });
         console.log(`  ✅ Game Over CS2 + accept-server -> phase=${postSnap.phase} (${postSnap.score.ct}-${postSnap.score.t})`);
-      });
+      }, { resetCs2: false });
     }
 
     // =========================================================================
