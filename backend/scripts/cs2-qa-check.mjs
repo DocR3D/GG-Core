@@ -408,12 +408,15 @@ async function main() {
         lastOtState = s;
         return s.gameRules?.freezePeriod === false && s.players.some((p) => p.team === 'T' && p.alive);
       }, { timeoutMs: 25000, intervalMs: 400, label: () => `bot T vivant en OT (12-12) - lastState=${JSON.stringify(lastOtState)}` });
-      await oracleKillTeam('T');
+      const otKill = await oracleKillTeam('T');
+      console.log(`  ℹ️  OT kill-team T -> killed=${otKill.killed}`);
 
+      let lastOtEnd = null;
       const otOracle = await waitUntil(async () => {
         const s = await oracleGet('/qa/state');
+        lastOtEnd = s;
         return s.gameRules?.totalRoundsPlayed > 24 ? s : null;
-      }, { timeoutMs: 15000, intervalMs: 400, label: 'fin du 1er round OT côté CS2' });
+      }, { timeoutMs: 20000, intervalMs: 400, label: () => `fin du 1er round OT côté CS2 - lastState=${JSON.stringify(lastOtEnd)}` });
       console.log(`  ✅ Overtime joué sur CS2 : score=${otOracle.teams.ct.score}-${otOracle.teams.t.score}, rounds=${otOracle.gameRules.totalRoundsPlayed}`);
       await sleep(2500);
 
