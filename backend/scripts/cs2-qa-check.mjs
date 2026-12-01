@@ -442,7 +442,11 @@ async function main() {
           const s = await oracleGet('/qa/state');
           lastOtEnd = s;
           return s.gameRules?.totalRoundsPlayed > 24 ? s : null;
-        }, { timeoutMs: 20000, intervalMs: 400, label: () => `fin du 1er round OT côté CS2 - lastState=${JSON.stringify(lastOtEnd)}` });
+        }, {
+          timeoutMs: 20000,
+          intervalMs: 400,
+          label: () => `fin du 1er round OT côté CS2 | expected: totalRoundsPlayed > 24 | got: rounds=${lastOtEnd?.gameRules?.totalRoundsPlayed}, score=${JSON.stringify(lastOtEnd?.teams)}, gamePhase=${lastOtEnd?.gameRules?.gamePhase}, players=${JSON.stringify(lastOtEnd?.players?.map((p) => ({ team: p.team, alive: p.alive })))}`,
+        });
         console.log(`  ✅ Overtime joué sur CS2 : score=${otOracle.teams.ct.score}-${otOracle.teams.t.score}, rounds=${otOracle.gameRules.totalRoundsPlayed}`);
         await sleep(2500);
       });
@@ -462,23 +466,46 @@ async function main() {
         });
         await oraclePost('/qa/write-backup', { fileName: vdf12_0.fileName, content: vdf12_0.content });
         await oracleExec(vdf12_0.rconCommand);
+        let last12_0 = null;
         await waitUntil(async () => {
           const s = await oracleGet('/qa/state');
+          last12_0 = s;
           return s.gameRules?.totalRoundsPlayed === 12;
-        }, { timeoutMs: 12000, intervalMs: 400, label: 'VDF 12-0 chargé dans CS2' });
+        }, {
+          timeoutMs: 12000,
+          intervalMs: 400,
+          label: () => `VDF 12-0 chargé dans CS2 | expected: totalRoundsPlayed=12 | got: rounds=${last12_0?.gameRules?.totalRoundsPlayed}, teams=${JSON.stringify(last12_0?.teams)}`,
+        });
         await oracleExec('mp_unpause_match; mp_freezetime 1; mp_round_restart_delay 1');
         await oraclePost('/qa/respawn-bots', {});
 
+        let lastCtAlive = null;
         await waitUntil(async () => {
           const s = await oracleGet('/qa/state');
+          lastCtAlive = s;
           return s.gameRules?.freezePeriod === false && s.players.some((p) => p.team === 'CT' && p.alive);
-        }, { timeoutMs: 15000, intervalMs: 400, label: 'bot CT vivant au 13e round (12-0)' });
-        await oracleKillTeam('CT');
+        }, {
+          timeoutMs: 15000,
+          intervalMs: 400,
+          label: () => `bot CT vivant au 13e round (12-0) | expected: freezePeriod=false & CT alive | got: freeze=${lastCtAlive?.gameRules?.freezePeriod}, players=${JSON.stringify(lastCtAlive?.players?.map((p) => ({ team: p.team, alive: p.alive })))}`,
+        });
+        const kill13 = await oracleKillTeam('CT');
+        console.log(`  ℹ️  GameOver kill-team CT -> killed=${kill13.killed}`);
 
+        let lastReviewProbe = null;
         const reviewRes = await waitUntil(async () => {
-          const r = await api('GET', `/api/matches/${matchId}/review`);
+          const [r, snap, oracle] = await Promise.all([
+            api('GET', `/api/matches/${matchId}/review`),
+            api('GET', `/api/matches/${matchId}/snapshot`),
+            oracleGet('/qa/state'),
+          ]);
+          lastReviewProbe = { review: r.review, snapPhase: snap.phase, snapScore: snap.score, oracleRounds: oracle.gameRules?.totalRoundsPlayed, oracleTeams: oracle.teams, oracleGamePhase: oracle.gameRules?.gamePhase };
           return r.review ? r.review : null;
-        }, { timeoutMs: 15000, intervalMs: 400, label: 'ouverture review GG-Core après Game Over CS2 discordant' });
+        }, {
+          timeoutMs: 15000,
+          intervalMs: 400,
+          label: () => `ouverture review GG-Core après Game Over CS2 | expected: review != null | got: ${JSON.stringify(lastReviewProbe)}`,
+        });
         console.log(`  ✅ Review détectée : reason=${reviewRes.reason}, server=${reviewRes.serverScore.ct}-${reviewRes.serverScore.t}, gg=${reviewRes.ggScore.ct}-${reviewRes.ggScore.t}`);
 
         await api('POST', `/api/matches/${matchId}/review/accept-server`);
