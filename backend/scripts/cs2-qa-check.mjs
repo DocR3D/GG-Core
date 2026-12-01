@@ -504,13 +504,15 @@ async function main() {
           const evs = await api('GET', `/api/matches/${matchId}/events?limit=500`);
           const recent = Array.isArray(evs) ? evs.slice(baseIdx) : [];
           lastDefuseTypes = recent.map((e) => e.type === 'team_round_win' ? `team_round_win(${e.payload?.reason})` : e.type);
-          return recent.find((e) => e.type === 'bomb_defused') || null;
+          const hasBegin = recent.some((e) => e.type === 'defuse_begin');
+          const winDefuse = recent.find((e) => e.type === 'bomb_defused' || (e.type === 'team_round_win' && e.payload?.reason === 'defused'));
+          return hasBegin && winDefuse ? winDefuse : null;
         }, {
           timeoutMs: 25000,
           intervalMs: 400,
-          label: () => `événement bomb_defused | expected: type="bomb_defused" | got: ${JSON.stringify(lastDefuseTypes)}`,
+          label: () => `événements defuse_begin + team_round_win(defused)/bomb_defused | expected: defuse_begin + defused | got: ${JSON.stringify(lastDefuseTypes)}`,
         });
-        console.log(`  ✅ bomb_defused capturé : ${JSON.stringify(defusedEv.payload)}`);
+        console.log(`  ✅ Defuse capturé (${defusedEv.type}) : ${JSON.stringify(defusedEv.payload)}`);
       });
 
       // =========================================================================

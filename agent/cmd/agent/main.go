@@ -706,9 +706,6 @@ func runEventsPusher(ctx context.Context, cfg AgentConfig, rdb *redis.Client) {
 			if line == "" {
 				continue
 			}
-			if strings.Contains(line, "Defus") {
-				log.Printf("[agent:%s] raw-defuse: %s", serverID, line)
-			}
 
 			for _, pe := range parser.Parse(line) {
 				typ, payloadJSON := pe.Type, pe.Payload
