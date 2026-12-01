@@ -211,11 +211,13 @@ public class QaOraclePlugin : BasePlugin
                         cx = 2080f; cy = 440f; cz = 168f;
                     }
 
+                    var ct = Utilities.GetPlayers().FirstOrDefault(p => p.IsValid && !p.IsHLTV && p.PawnIsAlive && p.TeamNum == (int)CsTeam.CounterTerrorist);
+                    if (ct != null) ct.RemoveWeapons();
+
                     t.RemoveWeapons();
-                    t.GiveNamedItem("weapon_knife");
                     t.GiveNamedItem("weapon_c4");
                     t.PlayerPawn.Value.Teleport(new Vector(cx, cy, cz), new QAngle(0, 0, 0), Vector.Zero);
-                    Server.ExecuteCommand("bot_knives_only 1; bot_dont_shoot 1; bot_defer_to_human_goals 0; bot_stop 0");
+                    Server.ExecuteCommand("bot_knives_only 0; bot_dont_shoot 1; bot_defer_to_human_goals 0; bot_stop 0");
 
                     return new { ok = true, error = (string?)null, x = cx, y = cy, z = cz };
                 });
@@ -237,7 +239,7 @@ public class QaOraclePlugin : BasePlugin
 
                     ct.GiveNamedItem("item_defuser");
                     ct.PlayerPawn.Value.Teleport(new Vector(c4Pos.X + 24f, c4Pos.Y, c4Pos.Z + 8f), new QAngle(0, 180, 0), Vector.Zero);
-                    Server.ExecuteCommand("bot_knives_only 1; bot_dont_shoot 1; bot_stop 0");
+                    Server.ExecuteCommand("bot_knives_only 0; bot_dont_shoot 1; bot_stop 0");
 
                     return new { ok = true, error = (string?)null };
                 });
