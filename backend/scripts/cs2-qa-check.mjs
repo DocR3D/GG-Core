@@ -399,7 +399,8 @@ async function main() {
         const s = await oracleGet('/qa/state');
         return s.teams.ct.score === 12 && s.teams.t.score === 12 && s.gameRules?.totalRoundsPlayed === 24;
       }, { timeoutMs: 12000, intervalMs: 400, label: 'VDF 12-12 chargé dans CS2' });
-      await oracleExec('mp_unpause_match; mp_warmup_end 1; mp_freezetime 1; mp_round_restart_delay 1');
+      await oracleExec('mp_unpause_match; mp_freezetime 1; mp_round_restart_delay 1');
+      await oraclePost('/qa/respawn-bots', {});
 
       let lastOtState = null;
       await waitUntil(async () => {
@@ -436,6 +437,7 @@ async function main() {
         return s.gameRules?.totalRoundsPlayed === 12;
       }, { timeoutMs: 12000, intervalMs: 400, label: 'VDF 12-0 chargé dans CS2' });
       await oracleExec('mp_unpause_match; mp_freezetime 1; mp_round_restart_delay 1');
+      await oraclePost('/qa/respawn-bots', {});
 
       await waitUntil(async () => {
         const s = await oracleGet('/qa/state');

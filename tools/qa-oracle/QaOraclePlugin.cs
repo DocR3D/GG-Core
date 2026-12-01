@@ -102,6 +102,25 @@ public class QaOraclePlugin : BasePlugin
                 return;
             }
 
+            if (method == "POST" && path == "/qa/respawn-bots")
+            {
+                var count = await RunOnMainThreadAsync(() =>
+                {
+                    int respawned = 0;
+                    foreach (var p in Utilities.GetPlayers())
+                    {
+                        if (p.IsValid && !p.IsHLTV && p.IsBot && !p.PawnIsAlive)
+                        {
+                            p.Respawn();
+                            respawned++;
+                        }
+                    }
+                    return respawned;
+                });
+                await WriteJsonAsync(ctx.Response, 200, JsonSerializer.Serialize(new { ok = true, respawned = count }));
+                return;
+            }
+
             if (method == "POST" && path == "/qa/duel")
             {
                 var result = await RunOnMainThreadAsync(() =>
