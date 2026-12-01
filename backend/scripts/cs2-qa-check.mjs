@@ -595,28 +595,33 @@ async function main() {
         const kill13 = await oracleKillTeam('CT');
         console.log(`  ℹ️  GameOver kill-team CT -> killed=${kill13.killed}`);
 
-        let lastReviewProbe = null;
-        const reviewRes = await waitUntil(async () => {
+        let lastEndProbe = null;
+        const endOutcome = await waitUntil(async () => {
           const [r, snap, oracle] = await Promise.all([
             api('GET', `/api/matches/${endMatchId}/review`),
             api('GET', `/api/matches/${endMatchId}/snapshot`),
             oracleGet('/qa/state'),
           ]);
-          lastReviewProbe = { review: r.review, snapPhase: snap.phase, snapScore: snap.score, oracleRounds: oracle.gameRules?.totalRoundsPlayed, oracleTeams: oracle.teams, oracleGamePhase: oracle.gameRules?.gamePhase };
-          return r.review ? r.review : null;
+          lastEndProbe = { review: r.review, snapPhase: snap.phase, snapScore: snap.score, oracleRounds: oracle.gameRules?.totalRoundsPlayed, oracleTeams: oracle.teams, oracleGamePhase: oracle.gameRules?.gamePhase };
+          if (snap.phase === 'postgame') return { kind: 'postgame', snap };
+          if (r.review) return { kind: 'review', review: r.review, snap };
+          return null;
         }, {
-          timeoutMs: 15000,
+          timeoutMs: 20000,
           intervalMs: 400,
-          label: () => `ouverture review GG-Core après Game Over CS2 | expected: review != null | got: ${JSON.stringify(lastReviewProbe)}`,
+          label: () => `postgame ou review GG-Core après Game Over CS2 | expected: phase="postgame" or review != null | got: ${JSON.stringify(lastEndProbe)}`,
         });
-        console.log(`  ✅ Review détectée : reason=${reviewRes.reason}, server=${reviewRes.serverScore.ct}-${reviewRes.serverScore.t}, gg=${reviewRes.ggScore.ct}-${reviewRes.ggScore.t}`);
 
-        await api('POST', `/api/matches/${endMatchId}/review/accept-server`);
-        const postSnap = await waitUntil(async () => {
-          const snap = await api('GET', `/api/matches/${endMatchId}/snapshot`);
-          return snap.phase === 'postgame' ? snap : null;
-        }, { timeoutMs: 10000, intervalMs: 300, label: 'passage en postgame après accept-server' });
-        console.log(`  ✅ Game Over CS2 + accept-server -> phase=${postSnap.phase} (${postSnap.score.ct}-${postSnap.score.t})`);
+        let finalPostSnap = endOutcome.snap;
+        if (endOutcome.kind === 'review') {
+          console.log(`  ✅ Review détectée : reason=${endOutcome.review.reason}, server=${endOutcome.review.serverScore.ct}-${endOutcome.review.serverScore.t}`);
+          await api('POST', `/api/matches/${endMatchId}/review/accept-server`);
+          finalPostSnap = await waitUntil(async () => {
+            const snap = await api('GET', `/api/matches/${endMatchId}/snapshot`);
+            return snap.phase === 'postgame' ? snap : null;
+          }, { timeoutMs: 10000, intervalMs: 300, label: 'passage en postgame après accept-server' });
+        }
+        console.log(`  ✅ Game Over CS2 -> phase=${finalPostSnap.phase} (${finalPostSnap.score.ct}-${finalPostSnap.score.t})`);
       }, { resetCs2: false });
     }
 

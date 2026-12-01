@@ -205,10 +205,10 @@ public class QaOraclePlugin : BasePlugin
                     var cx = origin.X + (mins.X + maxs.X) * 0.5f;
                     var cy = origin.Y + (mins.Y + maxs.Y) * 0.5f;
                     var cz = origin.Z + mins.Z + 12f;
-                    if (Math.Abs(cx) < 1f && Math.Abs(cy) < 1f)
+                    if (Server.MapName == "de_inferno" || (Math.Abs(cx) < 1f && Math.Abs(cy) < 1f))
                     {
-                        // Fallback connu pour de_inferno site A si la brush entity n'expose pas ses bounds
-                        cx = 2080f; cy = 440f; cz = 168f;
+                        // Sol ouvert du site A sur de_inferno (le centre exact du trigger tombe dans la caisse centrale)
+                        cx = 2070f; cy = 430f; cz = 168f;
                     }
 
                     var ct = Utilities.GetPlayers().FirstOrDefault(p => p.IsValid && !p.IsHLTV && p.PawnIsAlive && p.TeamNum == (int)CsTeam.CounterTerrorist);
