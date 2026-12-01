@@ -171,8 +171,13 @@ async function main() {
     await api('POST', `/api/tournament/servers/${SERVER_NAME}/enable`);
     await api('POST', `/api/tournament/servers/${SERVER_NAME}/release`);
 
+    const ONLY_FILTER = (process.env.QA_ONLY || process.argv.find((a) => a.startsWith('--only='))?.slice(7) || '').trim().toLowerCase();
     const results = [];
     const runSuite = async (name, fn, { resetCs2 = true } = {}) => {
+      if (ONLY_FILTER && !name.toLowerCase().includes(ONLY_FILTER)) {
+        console.log(`\n⏭️  SKIP ${name} (QA_ONLY=${ONLY_FILTER})`);
+        return;
+      }
       console.log(`\n━━━ ${name} ━━━`);
       try {
         if (resetCs2) {
@@ -291,7 +296,7 @@ async function main() {
     // =========================================================================
     // SUITE 3 : Validation In-Game Manual Restore Draft + Backup VDF (#43/#45)
     // =========================================================================
-    let hasRestoreRoutes = false;
+    let hasRestoreRoutes = Boolean(ONLY_FILTER);
     await runSuite('SUITE 3 : Manual Restore Draft & Backup VDF In-Game (#43 / #45)', async () => {
       const draftProbe = await reqRaw('GET', `/api/matches/${matchId}/manual-restore/draft?round=2`);
       if (draftProbe.status === 404) {
@@ -498,7 +503,7 @@ async function main() {
         const defusedEv = await waitUntil(async () => {
           const evs = await api('GET', `/api/matches/${matchId}/events?limit=500`);
           const recent = Array.isArray(evs) ? evs.slice(baseIdx) : [];
-          lastDefuseTypes = recent.map((e) => e.type);
+          lastDefuseTypes = recent.map((e) => e.type === 'team_round_win' ? `team_round_win(${e.payload?.reason})` : e.type);
           return recent.find((e) => e.type === 'bomb_defused') || null;
         }, {
           timeoutMs: 25000,
