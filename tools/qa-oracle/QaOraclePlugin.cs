@@ -204,26 +204,29 @@ public class QaOraclePlugin : BasePlugin
                     var maxs = target.Collision?.Maxs ?? Vector.Zero;
                     var cx = origin.X + (mins.X + maxs.X) * 0.5f;
                     var cy = origin.Y + (mins.Y + maxs.Y) * 0.5f;
-                    var cz = origin.Z + mins.Z + 32f;
+                    var cz = origin.Z + mins.Z + 12f;
                     if (Math.Abs(cx) < 1f && Math.Abs(cy) < 1f)
                     {
                         // Fallback connu pour de_inferno site A si la brush entity n'expose pas ses bounds
-                        cx = 2080f; cy = 440f; cz = 180f;
+                        cx = 2080f; cy = 440f; cz = 168f;
                     }
 
                     var ct = Utilities.GetPlayers().FirstOrDefault(p => p.IsValid && !p.IsHLTV && p.PawnIsAlive && p.TeamNum == (int)CsTeam.CounterTerrorist);
-                    if (ct != null) ct.RemoveWeapons();
-
-                    var hasC4 = t.PlayerPawn.Value.WeaponServices?.MyWeapons
-                        .Any(w => w.Value?.DesignerName == "weapon_c4") ?? false;
-                    if (!hasC4)
+                    if (ct?.PlayerPawn.Value != null)
                     {
-                        t.GiveNamedItem("weapon_c4");
+                        ct.RemoveWeapons();
+                        ct.PlayerPawn.Value.MoveType = MoveType_t.MOVETYPE_NONE;
+                        Utilities.SetStateChanged(ct.PlayerPawn.Value, "CBaseEntity", "m_MoveType");
                     }
+
+                    var hadC4 = t.PlayerPawn.Value.WeaponServices?.MyWeapons
+                        .Any(w => w.Value?.DesignerName == "weapon_c4") ?? false;
+                    t.RemoveWeapons();
+                    t.GiveNamedItem("weapon_c4");
                     t.PlayerPawn.Value.Teleport(new Vector(cx, cy, cz), new QAngle(0, 0, 0), Vector.Zero);
                     Server.ExecuteCommand("mp_give_player_c4 1; bot_knives_only 0; bot_dont_shoot 1; bot_defer_to_human_goals 0; bot_stop 0");
 
-                    return new { ok = true, error = (string?)null, x = cx, y = cy, z = cz, inBombZone = t.PlayerPawn.Value.InBombZone, hadC4 = hasC4 };
+                    return new { ok = true, error = (string?)null, x = cx, y = cy, z = cz, inBombZone = t.PlayerPawn.Value.InBombZone, hadC4 = hadC4 };
                 });
 
                 await WriteJsonAsync(ctx.Response, result.ok ? 200 : 400, JsonSerializer.Serialize(result));
@@ -241,6 +244,8 @@ public class QaOraclePlugin : BasePlugin
                     var c4Pos = c4?.AbsOrigin;
                     if (c4Pos == null) return new { ok = false, error = "no planted_c4 found" };
 
+                    ct.PlayerPawn.Value.MoveType = MoveType_t.MOVETYPE_WALK;
+                    Utilities.SetStateChanged(ct.PlayerPawn.Value, "CBaseEntity", "m_MoveType");
                     ct.GiveNamedItem("item_defuser");
                     ct.PlayerPawn.Value.Teleport(new Vector(c4Pos.X + 24f, c4Pos.Y, c4Pos.Z + 8f), new QAngle(0, 180, 0), Vector.Zero);
                     Server.ExecuteCommand("bot_knives_only 0; bot_dont_shoot 1; bot_stop 0");
