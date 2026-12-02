@@ -15,10 +15,12 @@ import {
   Req,
 } from '@nestjs/common';
 import type { Request } from 'express';
+import { ApiBadRequestResponse, ApiOkResponse, ApiOperation, ApiParam } from '@nestjs/swagger';
 import type { Session } from '@app/auth/auth.service';
 import { MatchAdminError, MatchAdminService } from '@app/match/admin/match-admin.service';
 import { RestoreBackupService, RestoreStateError } from '@app/match/restore/restore-backup.service';
 import { RestoreDraftService, type RestoreDraft } from '@app/match/restore/restore-draft.service';
+import { AdminOnly } from '../docs/admin-only.decorator';
 import { RestoreBackupDto, RestoreStateDto } from './dto/restore-state.dto';
 import { authorOf } from '../tournament/tournament-matches.controller';
 
@@ -86,6 +88,10 @@ export class MatchAdminController {
    */
   @Get('manual-restore/draft')
   @Header('Cache-Control', 'private, no-store')
+  @AdminOnly()
+  @ApiOperation({ description: 'Admin only. Returns what GG-Core remembers of a round (uncached) so the admin can review/correct it before posting to manual-restore/backup.' })
+  @ApiParam({ name: 'id', description: 'Id of the match', example: '5f2b8c1e-3d4a-4e7b-9c10-2a6f8d3b7e45' })
+  @ApiOkResponse({ description: 'Round state draft from GG-Core memory, with sources, missing fields and next step' })
   restoreDraft(
     @Param('id') matchId: string,
     @Query('round') round: string | undefined,
@@ -109,6 +115,11 @@ export class MatchAdminController {
    */
   @Post('manual-restore/backup')
   @HttpCode(200)
+  @AdminOnly()
+  @ApiOperation({ description: 'Admin only. Validates the requested round state against CS2 rules and returns the forged VDF backup file and RCON load command.' })
+  @ApiParam({ name: 'id', description: 'Id of the match', example: '5f2b8c1e-3d4a-4e7b-9c10-2a6f8d3b7e45' })
+  @ApiOkResponse({ description: 'Forged CS2 round backup file and RCON load command', type: RestoreBackupDto })
+  @ApiBadRequestResponse({ description: 'Invalid restore state (CS2 rules or schema violation)' })
   restoreBackup(@Param('id') matchId: string, @Body() body: RestoreStateDto): Promise<RestoreBackupDto> {
     return this.run(() => this.restoreBackups.build(matchId, body));
   }
