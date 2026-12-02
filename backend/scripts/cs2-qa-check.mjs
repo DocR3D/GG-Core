@@ -466,6 +466,9 @@ async function main() {
       // SUITE 9 : Événements Bomb Plant & Defuse (bomb_planted, bomb_defused)
       // =========================================================================
       await runSuite('SUITE 9 : Événements Bomb Plant & Defuse', async () => {
+        await oracleExec('mp_autoteambalance 0; mp_limitteams 0; bot_add_ct; bot_add_ct; bot_add_ct; mp_restartgame 1');
+        await sleep(2000);
+        try {
         const beforeEvents = await api('GET', `/api/matches/${matchId}/events?limit=500`);
         const baseIdx = Array.isArray(beforeEvents) ? beforeEvents.length : 0;
 
@@ -473,7 +476,7 @@ async function main() {
           const s = await oracleGet('/qa/state');
           return s.gameRules?.freezePeriod === false &&
             s.players.some((p) => p.team === 'T' && p.alive) &&
-            s.players.some((p) => p.team === 'CT' && p.alive);
+            s.players.filter((p) => p.team === 'CT' && p.alive).length >= 2;
         }, { timeoutMs: 20000, intervalMs: 400, label: 'bots CT/T prêts pour bomb plant' });
 
         const plantSetup = await oraclePost('/qa/setup-bomb-plant', {});
@@ -534,6 +537,9 @@ async function main() {
           label: () => `événements defuse_begin + team_round_win(defused)/bomb_defused | expected: defuse_begin + defused | got: events=${JSON.stringify(lastDefuseTypes)}, players=${JSON.stringify(lastDefusePlayers)}`,
         });
         console.log(`  ✅ Defuse capturé (${defusedEv.type}) : ${JSON.stringify(defusedEv.payload)}`);
+        } finally {
+          await oracleExec('bot_kick ct; bot_quota 2').catch(() => {});
+        }
       });
 
       // =========================================================================

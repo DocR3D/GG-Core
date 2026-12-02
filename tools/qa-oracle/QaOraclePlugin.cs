@@ -22,7 +22,7 @@ public class QaOraclePlugin : BasePlugin
     private CancellationTokenSource? _cts;
     private Task? _listenTask;
     private bool _freezeCt;
-    private Vector? _freezeCtPos;
+    private readonly Dictionary<int, Vector> _frozenCts = new();
 
     public override void Load(bool hotReload)
     {
@@ -38,9 +38,17 @@ public class QaOraclePlugin : BasePlugin
 
     private void OnTick()
     {
-        if (!_freezeCt || _freezeCtPos == null) return;
-        var ct = Utilities.GetPlayers().FirstOrDefault(p => p.IsValid && !p.IsHLTV && p.PawnIsAlive && p.TeamNum == (int)CsTeam.CounterTerrorist);
-        ct?.PlayerPawn.Value?.Teleport(_freezeCtPos, null, Vector.Zero);
+        if (!_freezeCt || _frozenCts.Count == 0) return;
+        foreach (var ct in Utilities.GetPlayers())
+        {
+            if (ct.IsValid && !ct.IsHLTV && ct.PawnIsAlive && ct.TeamNum == (int)CsTeam.CounterTerrorist)
+            {
+                if (_frozenCts.TryGetValue(ct.Slot, out var pos))
+                {
+                    ct.PlayerPawn.Value?.Teleport(pos, null, Vector.Zero);
+                }
+            }
+        }
     }
 
     public override void Unload(bool hotReload)
@@ -221,14 +229,17 @@ public class QaOraclePlugin : BasePlugin
                         cx = 2070f; cy = 430f; cz = 168f;
                     }
 
-                    var ct = Utilities.GetPlayers().FirstOrDefault(p => p.IsValid && !p.IsHLTV && p.PawnIsAlive && p.TeamNum == (int)CsTeam.CounterTerrorist);
-                    if (ct?.PlayerPawn.Value != null)
+                    _frozenCts.Clear();
+                    foreach (var ct in Utilities.GetPlayers().Where(p => p.IsValid && !p.IsHLTV && p.PawnIsAlive && p.TeamNum == (int)CsTeam.CounterTerrorist))
                     {
-                        ct.RemoveWeapons();
-                        var p = ct.PlayerPawn.Value.AbsOrigin;
-                        _freezeCtPos = p == null ? null : new Vector(p.X, p.Y, p.Z);
-                        _freezeCt = _freezeCtPos != null;
+                        if (ct.PlayerPawn.Value != null)
+                        {
+                            ct.RemoveWeapons();
+                            var p = ct.PlayerPawn.Value.AbsOrigin;
+                            if (p != null) _frozenCts[ct.Slot] = new Vector(p.X, p.Y, p.Z);
+                        }
                     }
+                    _freezeCt = _frozenCts.Count > 0;
 
                     var hadC4 = t.PlayerPawn.Value.WeaponServices?.MyWeapons
                         .Any(w => w.Value?.DesignerName == "weapon_c4") ?? false;
@@ -249,18 +260,36 @@ public class QaOraclePlugin : BasePlugin
                 var result = await RunOnMainThreadAsync(() =>
                 {
                     _freezeCt = false;
-                    var ct = Utilities.GetPlayers().FirstOrDefault(p => p.IsValid && !p.IsHLTV && p.PawnIsAlive && p.TeamNum == (int)CsTeam.CounterTerrorist);
-                    if (ct?.PlayerPawn.Value == null) return new { ok = false, error = (string?)"missing alive CT bot", x = 0f, y = 0f, z = 0f };
+                    _frozenCts.Clear();
+                    var cts = Utilities.GetPlayers()
+                        .Where(p => p.IsValid && !p.IsHLTV && p.PawnIsAlive && p.TeamNum == (int)CsTeam.CounterTerrorist && p.PlayerPawn.Value != null)
+                        .ToList();
+                    if (cts.Count == 0) return new { ok = false, error = (string?)"missing alive CT bot", x = 0f, y = 0f, z = 0f };
 
                     var c4 = Utilities.FindAllEntitiesByDesignerName<CPlantedC4>("planted_c4").FirstOrDefault();
                     var c4Pos = c4?.AbsOrigin;
                     if (c4Pos == null) return new { ok = false, error = (string?)"no planted_c4 found", x = 0f, y = 0f, z = 0f };
 
-                    ct.PlayerPawn.Value.MoveType = MoveType_t.MOVETYPE_WALK;
-                    Utilities.SetStateChanged(ct.PlayerPawn.Value, "CBaseEntity", "m_MoveType");
-                    ct.GiveNamedItem("weapon_knife");
-                    ct.GiveNamedItem("item_defuser");
-                    ct.PlayerPawn.Value.Teleport(new Vector(c4Pos.X, c4Pos.Y, c4Pos.Z + 4f), new QAngle(45, 0, 0), Vector.Zero);
+                    var offsets = new (float dx, float dy, float yaw)[]
+                    {
+                        (48f, 0f, 180f),
+                        (-48f, 0f, 0f),
+                        (0f, 48f, -90f),
+                        (0f, -48f, 90f),
+                    };
+
+                    for (int i = 0; i < cts.Count; i++)
+                    {
+                        var ct = cts[i];
+                        var pawn = ct.PlayerPawn.Value!;
+                        var off = offsets[i % offsets.Length];
+                        ct.GiveNamedItem("weapon_knife");
+                        if (pawn.ItemServices != null)
+                        {
+                            new CCSPlayer_ItemServices(pawn.ItemServices.Handle).HasDefuser = true;
+                        }
+                        pawn.Teleport(new Vector(c4Pos.X + off.dx, c4Pos.Y + off.dy, c4Pos.Z + 12f), new QAngle(30f, off.yaw, 0f), Vector.Zero);
+                    }
                     Server.ExecuteCommand("bot_knives_only 0; bot_dont_shoot 0; bot_defer_to_human_goals 0; bot_stop 0");
 
                     return new { ok = true, error = (string?)null, x = c4Pos.X, y = c4Pos.Y, z = c4Pos.Z };
