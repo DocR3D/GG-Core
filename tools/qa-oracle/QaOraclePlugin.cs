@@ -211,8 +211,10 @@ public class QaOraclePlugin : BasePlugin
             {
                 var result = await RunOnMainThreadAsync(() =>
                 {
-                    var t = Utilities.GetPlayers().FirstOrDefault(p => p.IsValid && !p.IsHLTV && p.PawnIsAlive && p.TeamNum == (int)CsTeam.Terrorist);
-                    if (t?.PlayerPawn.Value == null) return new { ok = false, error = (string?)"missing alive T bot", x = 0f, y = 0f, z = 0f, inBombZone = false, hadC4 = false };
+                    var ts = Utilities.GetPlayers()
+                        .Where(p => p.IsValid && !p.IsHLTV && p.PawnIsAlive && p.TeamNum == (int)CsTeam.Terrorist && p.PlayerPawn.Value != null)
+                        .ToList();
+                    if (ts.Count == 0) return new { ok = false, error = (string?)"missing alive T bot", x = 0f, y = 0f, z = 0f, inBombZone = false, hadC4 = false };
 
                     var target = Utilities.FindAllEntitiesByDesignerName<CBaseEntity>("func_bomb_target").FirstOrDefault();
                     if (target == null) return new { ok = false, error = (string?)"no func_bomb_target on map", x = 0f, y = 0f, z = 0f, inBombZone = false, hadC4 = false };
@@ -241,14 +243,22 @@ public class QaOraclePlugin : BasePlugin
                     }
                     _freezeCt = _frozenCts.Count > 0;
 
-                    var hadC4 = t.PlayerPawn.Value.WeaponServices?.MyWeapons
-                        .Any(w => w.Value?.DesignerName == "weapon_c4") ?? false;
-                    t.RemoveWeapons();
-                    t.GiveNamedItem("weapon_c4");
-                    t.PlayerPawn.Value.Teleport(new Vector(cx, cy, cz), new QAngle(0, 0, 0), Vector.Zero);
+                    var plantOffsets = new (float dx, float dy)[] { (0f, 0f), (-30f, -20f), (0f, 30f), (-30f, 20f) };
+                    bool anyHadC4 = false;
+                    for (int i = 0; i < ts.Count; i++)
+                    {
+                        var t = ts[i];
+                        var off = plantOffsets[i % plantOffsets.Length];
+                        var hadC4 = t.PlayerPawn.Value!.WeaponServices?.MyWeapons
+                            .Any(w => w.Value?.DesignerName == "weapon_c4") ?? false;
+                        if (hadC4) anyHadC4 = true;
+                        t.RemoveWeapons();
+                        t.GiveNamedItem("weapon_c4");
+                        t.PlayerPawn.Value.Teleport(new Vector(cx + off.dx, cy + off.dy, cz), new QAngle(0, 0, 0), Vector.Zero);
+                    }
                     Server.ExecuteCommand("mp_give_player_c4 1; bot_knives_only 0; bot_dont_shoot 0; bot_defer_to_human_goals 0; bot_stop 0");
 
-                    return new { ok = true, error = (string?)null, x = cx, y = cy, z = cz, inBombZone = t.PlayerPawn.Value.InBombZone, hadC4 = hadC4 };
+                    return new { ok = true, error = (string?)null, x = cx, y = cy, z = cz, inBombZone = ts[0].PlayerPawn.Value!.InBombZone, hadC4 = anyHadC4 };
                 });
 
                 await WriteJsonAsync(ctx.Response, result.ok ? 200 : 400, JsonSerializer.Serialize(result));
