@@ -638,82 +638,72 @@ async function main() {
       // SUITE 12 : Arbitrage Review (server_ended_match + dismiss + accept-server)
       // =========================================================================
       await runSuite('SUITE 12 : Arbitrage Review (dismiss + accept-server)', async () => {
-        await api('POST', `/api/tournament/servers/${SERVER_NAME}/release`);
-        const revLaunch = await api('POST', `/api/tournament/matches/${matches[3].id}/games/1/launch`, {
-          server: SERVER_NAME,
-          mapName: 'de_inferno',
-          settings: { knifeEnabled: false },
-        });
-        const revMatchId = revLaunch.engineMatchId;
-        await api('POST', `/api/matches/${revMatchId}/force-start`);
-        await waitUntil(async () => {
-          const state = await oracleGet('/qa/state');
-          const snap = await api('GET', `/api/matches/${revMatchId}/snapshot`);
-          return state.gameRules?.warmupPeriod === false && snap.phase === 'live_main';
-        }, { timeoutMs: 25000, intervalMs: 500, label: 'fin warmup match 4 (Suite 12)' });
-        await spawnBotsAndResetZero(revMatchId);
-        await oracleExec('mp_halftime 0; mp_maxrounds 2; mp_match_can_clinch 1; mp_restartgame 1');
-        await sleep(2000);
+        const launchAndTriggerReview = async (tournamentMatchId, labelTag) => {
+          await api('POST', `/api/tournament/servers/${SERVER_NAME}/release`);
+          const launchedMatch = await api('POST', `/api/tournament/matches/${tournamentMatchId}/games/1/launch`, {
+            server: SERVER_NAME,
+            mapName: 'de_inferno',
+            settings: { knifeEnabled: false },
+          });
+          const mId = launchedMatch.engineMatchId;
+          await api('POST', `/api/matches/${mId}/force-start`);
+          await waitUntil(async () => {
+            const state = await oracleGet('/qa/state');
+            const snap = await api('GET', `/api/matches/${mId}/snapshot`);
+            return state.gameRules?.warmupPeriod === false && snap.phase === 'live_main';
+          }, { timeoutMs: 25000, intervalMs: 500, label: `fin warmup ${labelTag} (Suite 12)` });
+          await spawnBotsAndResetZero(mId);
+          await oracleExec('mp_halftime 0; mp_maxrounds 2; mp_match_can_clinch 1; mp_restartgame 1');
+          await sleep(2000);
 
-        for (let r = 1; r <= 2; r++) {
-          await waitUntil(async () => {
-            const s = await oracleGet('/qa/state');
-            return s.gameRules?.freezePeriod === false && s.players.some((p) => p.team === 'T' && p.alive);
-          }, { timeoutMs: 15000, intervalMs: 400, label: `bot T vivant round ${r} (Suite 12)` });
-          await oracleKillTeam('T');
-          await waitUntil(async () => {
-            const s = await oracleGet('/qa/state');
-            return s.gameRules?.totalRoundsPlayed >= r;
-          }, { timeoutMs: 12000, intervalMs: 400, label: `fin round ${r} (Suite 12)` });
-          await sleep(1500);
+          for (let r = 1; r <= 2; r++) {
+            await waitUntil(async () => {
+              const s = await oracleGet('/qa/state');
+              return s.gameRules?.freezePeriod === false && s.players.some((p) => p.team === 'T' && p.alive);
+            }, { timeoutMs: 15000, intervalMs: 400, label: `bot T vivant round ${r} (${labelTag})` });
+            await oracleKillTeam('T');
+            await waitUntil(async () => {
+              const s = await oracleGet('/qa/state');
+              return s.gameRules?.totalRoundsPlayed >= r;
+            }, { timeoutMs: 12000, intervalMs: 400, label: `fin round ${r} (${labelTag})` });
+            await sleep(1500);
+          }
+
+          let lastRev = null;
+          const rev = await waitUntil(async () => {
+            const [r, snap, oracle] = await Promise.all([
+              api('GET', `/api/matches/${mId}/review`),
+              api('GET', `/api/matches/${mId}/snapshot`),
+              oracleGet('/qa/state'),
+            ]);
+            lastRev = { review: r.review, snapPhase: snap.phase, snapScore: snap.score, oracleRounds: oracle.gameRules?.totalRoundsPlayed, oracleGamePhase: oracle.gameRules?.gamePhase, oracleTeams: oracle.teams };
+            return r.review ? r.review : null;
+          }, { timeoutMs: 15000, intervalMs: 400, label: () => `ouverture review (${labelTag}) | expected: review != null | got: ${JSON.stringify(lastRev)}` });
+
+          return { mId, rev };
+        };
+
+        try {
+          const { mId: mDismiss, rev: rev1 } = await launchAndTriggerReview(matches[3].id, 'dismiss');
+          console.log(`  ✅ Review 1 ouverte : reason=${rev1.reason}, server=${rev1.serverScore.ct}-${rev1.serverScore.t}, gg=${rev1.ggScore.ct}-${rev1.ggScore.t}`);
+          await api('POST', `/api/matches/${mDismiss}/review/dismiss`);
+          const afterDismiss = await api('GET', `/api/matches/${mDismiss}/review`);
+          const snapDismiss = await api('GET', `/api/matches/${mDismiss}/snapshot`);
+          if (afterDismiss.review !== null || snapDismiss.phase !== 'live_main') {
+            throw new Error(`Après dismiss : expected review=null & phase=live_main, got review=${JSON.stringify(afterDismiss.review)} phase=${snapDismiss.phase}`);
+          }
+          console.log('  ✅ Review dismissée -> match toujours en live_main.');
+
+          const { mId: mAccept, rev: rev2 } = await launchAndTriggerReview(matches[4].id, 'accept-server');
+          await api('POST', `/api/matches/${mAccept}/review/accept-server`);
+          const snapAccept = await waitUntil(async () => {
+            const snap = await api('GET', `/api/matches/${mAccept}/snapshot`);
+            return snap.phase === 'postgame' ? snap : null;
+          }, { timeoutMs: 10000, intervalMs: 300, label: 'passage en postgame après accept-server (Suite 12)' });
+          console.log(`  ✅ Review accept-server (${rev2.serverScore.ct}-${rev2.serverScore.t}) -> phase=${snapAccept.phase} (${snapAccept.score.ct}-${snapAccept.score.t})`);
+        } finally {
+          await oracleExec('mp_halftime 1; mp_maxrounds 24; mp_match_can_clinch 1').catch(() => {});
         }
-
-        let lastRev1 = null;
-        const rev1 = await waitUntil(async () => {
-          const [r, snap, oracle] = await Promise.all([
-            api('GET', `/api/matches/${revMatchId}/review`),
-            api('GET', `/api/matches/${revMatchId}/snapshot`),
-            oracleGet('/qa/state'),
-          ]);
-          lastRev1 = { review: r.review, snapPhase: snap.phase, snapScore: snap.score, oracleRounds: oracle.gameRules?.totalRoundsPlayed, oracleGamePhase: oracle.gameRules?.gamePhase, oracleTeams: oracle.teams };
-          return r.review ? r.review : null;
-        }, { timeoutMs: 15000, intervalMs: 400, label: () => `ouverture review (2-0) | expected: review != null | got: ${JSON.stringify(lastRev1)}` });
-        console.log(`  ✅ Review 1 ouverte : reason=${rev1.reason}, server=${rev1.serverScore.ct}-${rev1.serverScore.t}, gg=${rev1.ggScore.ct}-${rev1.ggScore.t}`);
-
-        await api('POST', `/api/matches/${revMatchId}/review/dismiss`);
-        const afterDismiss = await api('GET', `/api/matches/${revMatchId}/review`);
-        const snapDismiss = await api('GET', `/api/matches/${revMatchId}/snapshot`);
-        if (afterDismiss.review !== null || snapDismiss.phase !== 'live_main') {
-          throw new Error(`Après dismiss : expected review=null & phase=live_main, got review=${JSON.stringify(afterDismiss.review)} phase=${snapDismiss.phase}`);
-        }
-        console.log('  ✅ Review dismissée -> match toujours en live_main.');
-
-        await oracleExec('mp_halftime 0; mp_maxrounds 3; mp_match_can_clinch 1; mp_restartgame 1');
-        await sleep(2000);
-        for (let r = 1; r <= 2; r++) {
-          await waitUntil(async () => {
-            const s = await oracleGet('/qa/state');
-            return s.gameRules?.freezePeriod === false && s.players.some((p) => p.team === 'T' && p.alive);
-          }, { timeoutMs: 15000, intervalMs: 400, label: `bot T vivant round ${r} post-dismiss (Suite 12)` });
-          await oracleKillTeam('T');
-          await waitUntil(async () => {
-            const s = await oracleGet('/qa/state');
-            return s.gameRules?.totalRoundsPlayed >= r;
-          }, { timeoutMs: 12000, intervalMs: 400, label: `fin round ${r} post-dismiss (Suite 12)` });
-          await sleep(1500);
-        }
-
-        const rev2 = await waitUntil(async () => {
-          const r = await api('GET', `/api/matches/${revMatchId}/review`);
-          return r.review ? r.review : null;
-        }, { timeoutMs: 15000, intervalMs: 400, label: 'ouverture review 2 pour accept-server' });
-        await api('POST', `/api/matches/${revMatchId}/review/accept-server`);
-        const snapAccept = await waitUntil(async () => {
-          const snap = await api('GET', `/api/matches/${revMatchId}/snapshot`);
-          return snap.phase === 'postgame' ? snap : null;
-        }, { timeoutMs: 10000, intervalMs: 300, label: 'passage en postgame après accept-server (Suite 12)' });
-        console.log(`  ✅ Review accept-server (${rev2.serverScore.ct}-${rev2.serverScore.t}) -> phase=${snapAccept.phase} (${snapAccept.score.ct}-${snapAccept.score.t})`);
-        await oracleExec('mp_halftime 1; mp_maxrounds 24; mp_match_can_clinch 1').catch(() => {});
       }, { resetCs2: false });
 
       // =========================================================================
