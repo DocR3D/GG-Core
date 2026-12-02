@@ -150,7 +150,7 @@ async function main() {
     });
     tournamentId = t.id;
 
-    const teams = await api('POST', '/api/tournament/teams', { names: ['QA Alpha', 'QA Bravo', 'QA Charlie'] });
+    const teams = await api('POST', '/api/tournament/teams', { names: ['QA Alpha', 'QA Bravo', 'QA Charlie', 'QA Delta'] });
     const stage = await api('POST', `/api/tournament/tournaments/${t.id}/stages`, {
       name: 'QA Poule',
       type: 'ROUND_ROBIN',
@@ -543,6 +543,60 @@ async function main() {
       });
 
       // =========================================================================
+      // SUITE 11 : Explosion de bombe (bomb_exploded)
+      // =========================================================================
+      await runSuite('SUITE 11 : Explosion de bombe (bomb_exploded)', async () => {
+        try {
+          await oracleExec('mp_c4timer 10');
+          const beforeEvents = await api('GET', `/api/matches/${matchId}/events?limit=500`);
+          const baseIdx = Array.isArray(beforeEvents) ? beforeEvents.length : 0;
+
+          await waitUntil(async () => {
+            const s = await oracleGet('/qa/state');
+            return s.gameRules?.freezePeriod === false &&
+              s.players.some((p) => p.team === 'T' && p.alive) &&
+              s.players.some((p) => p.team === 'CT' && p.alive);
+          }, { timeoutMs: 20000, intervalMs: 400, label: 'bots CT/T prêts pour bomb_exploded' });
+
+          await oraclePost('/qa/setup-bomb-plant', {});
+          let retried = false;
+          const startTs = Date.now();
+          let lastTypes = [];
+          await waitUntil(async () => {
+            const evs = await api('GET', `/api/matches/${matchId}/events?limit=500`);
+            const recent = Array.isArray(evs) ? evs.slice(baseIdx) : [];
+            lastTypes = recent.map((e) => e.type);
+            if (recent.some((e) => e.type === 'bomb_planted')) return true;
+            if (!retried && Date.now() - startTs > 12000) {
+              retried = true;
+              await oraclePost('/qa/setup-bomb-plant', {});
+            }
+            return false;
+          }, {
+            timeoutMs: 30000,
+            intervalMs: 400,
+            label: () => `bomb_planted avant explosion | expected: bomb_planted | got: ${JSON.stringify(lastTypes)}`,
+          });
+
+          let lastExplodeTypes = [];
+          const explodeEv = await waitUntil(async () => {
+            const evs = await api('GET', `/api/matches/${matchId}/events?limit=500`);
+            const recent = Array.isArray(evs) ? evs.slice(baseIdx) : [];
+            lastExplodeTypes = recent.map((e) => e.type === 'team_round_win' ? `team_round_win(${e.payload?.reason})` : e.type);
+            return recent.find((e) => e.type === 'team_round_win' && e.payload?.reason === 'bomb_exploded') || null;
+          }, {
+            timeoutMs: 25000,
+            intervalMs: 400,
+            label: () => `explosion de la bombe | expected: team_round_win(bomb_exploded) | got: ${JSON.stringify(lastExplodeTypes)}`,
+          });
+          console.log(`  ✅ Explosion capturée (${explodeEv.type}) : ${JSON.stringify(explodeEv.payload)}`);
+        } finally {
+          await oracleExec('mp_c4timer 40; mp_restartgame 1').catch(() => {});
+          await sleep(1500);
+        }
+      });
+
+      // =========================================================================
       // SUITE 10 : Événements Grenades & Smokes (grenade_throw, grenade_land)
       // =========================================================================
       await runSuite('SUITE 10 : Événements Grenades & Smokes', async () => {
@@ -573,6 +627,83 @@ async function main() {
         const lands = nadeEvs.filter((e) => e.type === 'grenade_land').map((e) => e.payload?.grenade);
         console.log(`  ✅ Grenades capturées : grenade_throw=[${throws.join(', ')}], grenade_land=[${lands.join(', ')}]`);
       });
+
+      // =========================================================================
+      // SUITE 12 : Arbitrage Review (server_ended_match + dismiss + accept-server)
+      // =========================================================================
+      await runSuite('SUITE 12 : Arbitrage Review (dismiss + accept-server)', async () => {
+        await api('POST', `/api/tournament/servers/${SERVER_NAME}/release`);
+        const revLaunch = await api('POST', `/api/tournament/matches/${matches[3].id}/games/1/launch`, {
+          server: SERVER_NAME,
+          mapName: 'de_inferno',
+          settings: { knifeEnabled: false },
+        });
+        const revMatchId = revLaunch.engineMatchId;
+        await api('POST', `/api/matches/${revMatchId}/force-start`);
+        await waitUntil(async () => {
+          const state = await oracleGet('/qa/state');
+          const snap = await api('GET', `/api/matches/${revMatchId}/snapshot`);
+          return state.gameRules?.warmupPeriod === false && snap.phase === 'live_main';
+        }, { timeoutMs: 25000, intervalMs: 500, label: 'fin warmup match 4 (Suite 12)' });
+        await spawnBotsAndResetZero(revMatchId);
+        await oracleExec('mp_maxrounds 2; mp_match_can_clinch 1');
+
+        for (let r = 1; r <= 2; r++) {
+          await waitUntil(async () => {
+            const s = await oracleGet('/qa/state');
+            return s.gameRules?.freezePeriod === false && s.players.some((p) => p.team === 'T' && p.alive);
+          }, { timeoutMs: 15000, intervalMs: 400, label: `bot T vivant round ${r} (Suite 12)` });
+          await oracleKillTeam('T');
+          await waitUntil(async () => {
+            const s = await oracleGet('/qa/state');
+            return s.gameRules?.totalRoundsPlayed >= r;
+          }, { timeoutMs: 12000, intervalMs: 400, label: `fin round ${r} (Suite 12)` });
+          await sleep(1500);
+        }
+
+        let lastRev1 = null;
+        const rev1 = await waitUntil(async () => {
+          const r = await api('GET', `/api/matches/${revMatchId}/review`);
+          lastRev1 = r.review;
+          return r.review ? r.review : null;
+        }, { timeoutMs: 15000, intervalMs: 400, label: () => `ouverture review (2-0) | expected: review != null | got: ${JSON.stringify(lastRev1)}` });
+        console.log(`  ✅ Review 1 ouverte : reason=${rev1.reason}, server=${rev1.serverScore.ct}-${rev1.serverScore.t}, gg=${rev1.ggScore.ct}-${rev1.ggScore.t}`);
+
+        await api('POST', `/api/matches/${revMatchId}/review/dismiss`);
+        const afterDismiss = await api('GET', `/api/matches/${revMatchId}/review`);
+        const snapDismiss = await api('GET', `/api/matches/${revMatchId}/snapshot`);
+        if (afterDismiss.review !== null || snapDismiss.phase !== 'live_main') {
+          throw new Error(`Après dismiss : expected review=null & phase=live_main, got review=${JSON.stringify(afterDismiss.review)} phase=${snapDismiss.phase}`);
+        }
+        console.log('  ✅ Review dismissée -> match toujours en live_main.');
+
+        await oracleExec('mp_maxrounds 3; mp_match_can_clinch 1; mp_restartgame 1');
+        await sleep(2000);
+        for (let r = 1; r <= 2; r++) {
+          await waitUntil(async () => {
+            const s = await oracleGet('/qa/state');
+            return s.gameRules?.freezePeriod === false && s.players.some((p) => p.team === 'T' && p.alive);
+          }, { timeoutMs: 15000, intervalMs: 400, label: `bot T vivant round ${r} post-dismiss (Suite 12)` });
+          await oracleKillTeam('T');
+          await waitUntil(async () => {
+            const s = await oracleGet('/qa/state');
+            return s.gameRules?.totalRoundsPlayed >= r;
+          }, { timeoutMs: 12000, intervalMs: 400, label: `fin round ${r} post-dismiss (Suite 12)` });
+          await sleep(1500);
+        }
+
+        const rev2 = await waitUntil(async () => {
+          const r = await api('GET', `/api/matches/${revMatchId}/review`);
+          return r.review ? r.review : null;
+        }, { timeoutMs: 15000, intervalMs: 400, label: 'ouverture review 2 pour accept-server' });
+        await api('POST', `/api/matches/${revMatchId}/review/accept-server`);
+        const snapAccept = await waitUntil(async () => {
+          const snap = await api('GET', `/api/matches/${revMatchId}/snapshot`);
+          return snap.phase === 'postgame' ? snap : null;
+        }, { timeoutMs: 10000, intervalMs: 300, label: 'passage en postgame après accept-server (Suite 12)' });
+        console.log(`  ✅ Review accept-server (${rev2.serverScore.ct}-${rev2.serverScore.t}) -> phase=${snapAccept.phase} (${snapAccept.score.ct}-${snapAccept.score.t})`);
+        await oracleExec('mp_maxrounds 24; mp_match_can_clinch 1').catch(() => {});
+      }, { resetCs2: false });
 
       // =========================================================================
       // SUITE 8 : Fin de match (Game Over -> postgame) via VDF forgé 12-0 -> 13-0
@@ -696,6 +827,22 @@ async function main() {
         return lastKnifeSnap.phase === 'knife_choice';
       }, { timeoutMs: 20000, intervalMs: 400, label: () => `transition vers knife_choice (snap.phase=${lastKnifeSnap?.phase}, oracle=${JSON.stringify(lastKnifeOracle?.teams)})` });
       console.log('  ✅ Victoire CT au knife détectée -> transition automatique vers knife_choice !');
+
+      const sayRes = await oraclePost('/qa/bot-say', { team: 'CT', message: '!switch' });
+      console.log(`  ℹ️  bot-say !switch par ${sayRes.speaker}`);
+      let lastLiveSnap = null;
+      const liveAfterKnife = await waitUntil(async () => {
+        lastLiveSnap = await api('GET', `/api/matches/${knifeMatchId}/snapshot`);
+        return lastLiveSnap.phase === 'live_main' ? lastLiveSnap : null;
+      }, {
+        timeoutMs: 20000,
+        intervalMs: 400,
+        label: () => `transition knife_choice -> live_main après !switch | expected: phase="live_main" | got: ${JSON.stringify({ phase: lastLiveSnap?.phase, sides: lastLiveSnap?.sides })}`,
+      });
+      if (liveAfterKnife.sides?.home !== 'T') {
+        throw new Error(`Après !switch par CT, expected homeSide="T", got ${liveAfterKnife.sides?.home}`);
+      }
+      console.log(`  ✅ Choix !switch validé -> phase=${liveAfterKnife.phase}, homeSide=${liveAfterKnife.sides?.home}`);
     }, { resetCs2: false });
 
     const passed = results.filter((r) => r.ok);

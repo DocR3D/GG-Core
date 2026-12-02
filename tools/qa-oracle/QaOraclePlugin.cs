@@ -383,11 +383,37 @@ public class QaOraclePlugin : BasePlugin
 
                 await RunOnMainThreadAsync(() =>
                 {
+                    if (command.Contains("mp_restartgame", StringComparison.OrdinalIgnoreCase))
+                    {
+                        _freezeCt = false;
+                        _frozenCts.Clear();
+                    }
                     Server.ExecuteCommand(command);
                     return "{\"ok\":true}";
                 });
 
                 await WriteJsonAsync(ctx.Response, 200, "{\"ok\":true}");
+                return;
+            }
+
+            if (method == "POST" && path == "/qa/bot-say")
+            {
+                using var reader = new StreamReader(ctx.Request.InputStream, Encoding.UTF8);
+                var body = await reader.ReadToEndAsync();
+                using var doc = JsonDocument.Parse(body);
+                var teamStr = doc.RootElement.GetProperty("team").GetString()?.ToUpperInvariant() ?? "CT";
+                var msg = doc.RootElement.GetProperty("message").GetString() ?? "";
+                var targetTeam = teamStr == "CT" ? CsTeam.CounterTerrorist : CsTeam.Terrorist;
+
+                var result = await RunOnMainThreadAsync(() =>
+                {
+                    var bot = Utilities.GetPlayers().FirstOrDefault(p => p.IsValid && !p.IsHLTV && p.TeamNum == (int)targetTeam);
+                    if (bot == null) return new { ok = false, error = (string?)"no bot on team", speaker = "" };
+                    bot.ExecuteClientCommandFromServer($"say {msg}");
+                    return new { ok = true, error = (string?)null, speaker = bot.PlayerName };
+                });
+
+                await WriteJsonAsync(ctx.Response, result.ok ? 200 : 400, JsonSerializer.Serialize(result));
                 return;
             }
 
