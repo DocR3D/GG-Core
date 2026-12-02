@@ -252,7 +252,8 @@ public class QaOraclePlugin : BasePlugin
                         var hadC4 = t.PlayerPawn.Value!.WeaponServices?.MyWeapons
                             .Any(w => w.Value?.DesignerName == "weapon_c4") ?? false;
                         if (hadC4) anyHadC4 = true;
-                        else t.GiveNamedItem("weapon_c4");
+                        t.RemoveWeapons();
+                        t.GiveNamedItem("weapon_c4");
                         t.PlayerPawn.Value.Teleport(new Vector(cx + off.dx, cy + off.dy, cz), new QAngle(0, 0, 0), Vector.Zero);
                     }
                     Server.ExecuteCommand("mp_unpause_match; mp_give_player_c4 1; bot_knives_only 0; bot_dont_shoot 0; bot_defer_to_human_goals 0; bot_stop 0");

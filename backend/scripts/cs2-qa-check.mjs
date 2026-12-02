@@ -547,20 +547,19 @@ async function main() {
       // =========================================================================
       await runSuite('SUITE 11 : Explosion de bombe (bomb_exploded)', async () => {
         try {
-          await oracleExec('mp_c4timer 10; mp_autoteambalance 0; mp_limitteams 0; bot_add_t; bot_add_t; bot_add_t; mp_restartgame 1');
-          await sleep(2000);
+          await oracleExec('mp_c4timer 10');
           const beforeEvents = await api('GET', `/api/matches/${matchId}/events?limit=500`);
           const baseIdx = Array.isArray(beforeEvents) ? beforeEvents.length : 0;
 
           await waitUntil(async () => {
             const s = await oracleGet('/qa/state');
             return s.gameRules?.freezePeriod === false &&
-              s.players.filter((p) => p.team === 'T' && p.alive).length >= 2 &&
+              s.players.some((p) => p.team === 'T' && p.alive) &&
               s.players.some((p) => p.team === 'CT' && p.alive);
           }, { timeoutMs: 20000, intervalMs: 400, label: 'bots CT/T prêts pour bomb_exploded' });
 
           const plantSetup = await oraclePost('/qa/setup-bomb-plant', {});
-          console.log(`  ℹ️  setup-bomb-plant (multi-T) -> x=${plantSetup.x}, y=${plantSetup.y}, z=${plantSetup.z}`);
+          console.log(`  ℹ️  setup-bomb-plant -> x=${plantSetup.x}, y=${plantSetup.y}, z=${plantSetup.z}, hadC4=${plantSetup.hadC4}`);
           let retried = false;
           const startTs = Date.now();
           let lastTypes = [];
@@ -598,7 +597,7 @@ async function main() {
           });
           console.log(`  ✅ Explosion capturée (${explodeEv.type}) : ${JSON.stringify(explodeEv.payload)}`);
         } finally {
-          await oracleExec('bot_kick t; bot_quota 2; mp_c4timer 40; mp_restartgame 1').catch(() => {});
+          await oracleExec('mp_c4timer 40; mp_restartgame 1').catch(() => {});
           await sleep(1500);
         }
       });
@@ -653,7 +652,8 @@ async function main() {
           return state.gameRules?.warmupPeriod === false && snap.phase === 'live_main';
         }, { timeoutMs: 25000, intervalMs: 500, label: 'fin warmup match 4 (Suite 12)' });
         await spawnBotsAndResetZero(revMatchId);
-        await oracleExec('mp_halftime 0; mp_maxrounds 2; mp_match_can_clinch 1');
+        await oracleExec('mp_halftime 0; mp_maxrounds 2; mp_match_can_clinch 1; mp_restartgame 1');
+        await sleep(2000);
 
         for (let r = 1; r <= 2; r++) {
           await waitUntil(async () => {
@@ -670,8 +670,12 @@ async function main() {
 
         let lastRev1 = null;
         const rev1 = await waitUntil(async () => {
-          const r = await api('GET', `/api/matches/${revMatchId}/review`);
-          lastRev1 = r.review;
+          const [r, snap, oracle] = await Promise.all([
+            api('GET', `/api/matches/${revMatchId}/review`),
+            api('GET', `/api/matches/${revMatchId}/snapshot`),
+            oracleGet('/qa/state'),
+          ]);
+          lastRev1 = { review: r.review, snapPhase: snap.phase, snapScore: snap.score, oracleRounds: oracle.gameRules?.totalRoundsPlayed, oracleGamePhase: oracle.gameRules?.gamePhase, oracleTeams: oracle.teams };
           return r.review ? r.review : null;
         }, { timeoutMs: 15000, intervalMs: 400, label: () => `ouverture review (2-0) | expected: review != null | got: ${JSON.stringify(lastRev1)}` });
         console.log(`  ✅ Review 1 ouverte : reason=${rev1.reason}, server=${rev1.serverScore.ct}-${rev1.serverScore.t}, gg=${rev1.ggScore.ct}-${rev1.ggScore.t}`);
